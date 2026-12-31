@@ -8,7 +8,7 @@
 use algebras::approx_log10;
 use dsp_core::{
     energy, inner_product, max_reduce_op, ApproxEnergy, Chain, ConstThreshold, Delay1,
-    FilterBankStage, LagSignal, Pipeline, SignalGain, Stage, Window, MAX_REDUCE_IDENTITY,
+    FilterBankStage, LagSignal, Pipeline, SignalError, SignalGain, Stage, Window, MAX_REDUCE_IDENTITY,
 };
 use fixed::{I16F15, I32F16, Square, U32F30};
 use ring_buf::CircularBuffer;
@@ -56,15 +56,15 @@ pub fn windowed_lag_correlation<B>(
     buf: &B,
     weights: &[I32F16],
     window_start: usize,
-) -> (I32F16, I32F16)
+) -> Result<(I32F16, I32F16), SignalError>
 where
     B: CircularBuffer<Item = I32F16>,
 {
     let sig = LagSignal(buf);
-    let win = Window::try_new(&sig, window_start, weights.len()).expect("window fits buffer");
+    let win = Window::try_new(&sig, window_start, weights.len())?;
     let dot = inner_product(&win, &weights);
     let e = energy(&win);
-    (dot, e)
+    Ok((dot, e))
 }
 
 #[cfg(test)]
@@ -114,7 +114,7 @@ mod tests {
             buf.push(I32F16::from_int(i));
         }
         let weights = [I32F16::ONE, I32F16::ONE, I32F16::ONE, I32F16::ONE];
-        let (dot, e) = windowed_lag_correlation(&buf, &weights, 0);
+        let (dot, e) = windowed_lag_correlation(&buf, &weights, 0).unwrap();
         assert_eq!(dot, I32F16::from_int(10));
         assert_eq!(e, I32F16::from_int(30));
     }

@@ -105,15 +105,12 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CfarDetecto
         self.signal.push(sample);
         let (older, newer) = self.signal.as_slices();
         // SAFETY: контракт `from_raw_parts` гарантирует валидность `coeffs_ptr` на `coeffs_len >= K * L`.
-        let all = unsafe { core::slice::from_raw_parts(self.coeffs_ptr.as_ptr(), self.coeffs_len) };
+        let all = unsafe { core::slice::from_raw_parts(self.coeffs_ptr.as_ptr(), K * L) };
 
         let mut acc = MAX_REDUCE_IDENTITY;
-        let mut k = 0usize;
-        while k < K {
-            let start = k * L;
-            let y = dot_i16f15_reverse_slices(older, newer, &all[start..start + L]);
+        for (k, ch) in all.chunks_exact(L).enumerate() {
+            let y = dot_i16f15_reverse_slices(older, newer, ch);
             acc = max_reduce_op(acc, (k, y.square()));
-            k += 1;
         }
         let (best_idx, best_energy) = acc;
 

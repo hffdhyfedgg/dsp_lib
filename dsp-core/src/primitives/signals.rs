@@ -425,12 +425,9 @@ where
         let (older, newer) = self.signal.as_slices();
         let all = self.coeffs.as_ref();
         let mut acc = init;
-        let mut k = 0usize;
-        while k < K {
-            let start = k * L;
-            let y = dot_circular_slices(older, newer, &all[start..start + L]);
+        for (k, ch) in all.chunks_exact(L).take(K).enumerate() {
+            let y = dot_circular_slices(older, newer, ch);
             acc = f(acc, k, y);
-            k += 1;
         }
         acc
     }
@@ -451,12 +448,9 @@ where
         let (older, newer) = self.signal.as_slices();
         let all = self.coeffs.as_ref();
         let mut acc = init;
-        let mut k = 0usize;
-        while k < K {
-            let start = k * L;
-            let y = dot_wide_reverse_slices(older, newer, &all[start..start + L]);
+        for (k, ch) in all.chunks_exact(L).take(K).enumerate() {
+            let y = dot_wide_reverse_slices(older, newer, ch);
             acc = f(acc, k, y);
-            k += 1;
         }
         acc
     }
@@ -481,12 +475,9 @@ where
         let (older, newer) = self.signal.as_slices();
         let all = self.coeffs.as_ref();
         let mut acc = init;
-        let mut k = 0usize;
-        while k < K {
-            let start = k * L;
-            let y = dot_i16f15_reverse_slices(older, newer, &all[start..start + L]);
+        for (k, ch) in all.chunks_exact(L).take(K).enumerate() {
+            let y = dot_i16f15_reverse_slices(older, newer, ch);
             acc = f(acc, k, y);
-            k += 1;
         }
         acc
     }

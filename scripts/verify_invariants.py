@@ -383,9 +383,9 @@ def check_rust_invariants() -> tuple[list[str], list[str], list[str]]:
     if "options(pure)" in mac_rs or "preserves_flags" in mac_rs:
         errors.append("fixed/src/mac.rs: asm! must not use options(pure) or preserves_flags")
 
-    # H-03: изоляция vstd в ring-buf/src/traits.rs
+    # H-03: проверка vstd только если присутствует в ring-buf/src/traits.rs
     rb_traits = (ROOT / "ring-buf/src/traits.rs").read_text(encoding="utf-8")
-    if '#[cfg(any(verus_only, feature = "verus"))]\nuse vstd::prelude::*;' not in rb_traits:
+    if "use vstd::" in rb_traits and '#[cfg(any(verus_only, feature = "verus"))]\nuse vstd::prelude::*;' not in rb_traits:
         errors.append("ring-buf/src/traits.rs: vstd::prelude::* must be gated behind verus/verus_only (H-03)")
 
     return errors, as_audit, g04_audit

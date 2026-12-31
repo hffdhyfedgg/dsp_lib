@@ -1,0 +1,16 @@
+[package]
+name = "probe"
+version = "0.1.0"
+edition = "2024"
+description = "Measuring staticlib crate for ARMv7E-M disassembly and .text/.rodata budgets."
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[dependencies]
+fixed = { path = "../fixed", version = ">=0.1" }
+ring-buf = { path = "../ring-buf", version = ">=0.1" }
+dsp-core = { path = "../dsp-core", version = ">=0.1" }
+detect = { path = "../detect", version = ">=0.1" }

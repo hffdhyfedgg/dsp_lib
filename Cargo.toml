@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["fixed", "ring-buf", "dsp-core", "detect", "probe", "collections-traits"]
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+overflow-checks = false
+debug-assertions = false

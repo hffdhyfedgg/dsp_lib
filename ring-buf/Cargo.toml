@@ -1,0 +1,21 @@
+[package]
+name = "ring-buf"
+version = "0.1.0"
+edition = "2024"
+description = "Ring buffers, zero-cost views, and C-ABI compatible storage for no_std environments."
+
+[features]
+default = []
+ffi = []
+error-text = []
+verus = ["dep:vstd"]
+
+[dependencies]
+collections-traits = { path = "../collections-traits", version = ">=0.1" }
+
+vstd = { version = "0.0.0-2026-10-04-0306", default-features = false, optional = true }
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }

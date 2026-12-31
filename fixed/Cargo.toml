@@ -1,0 +1,15 @@
+[package]
+name = "fixed"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+
+[features]
+default = []
+# Enables ARMv7E-M DSP instructions only on explicitly reviewed targets
+# (`thumbv7em-none-eabi` and `thumbv7em-none-eabihf`).
+fixed-arm-v7em = []
+# Hidden reference functions used by host differential tests.
+test-support = []
+
+[dependencies]

@@ -1,0 +1,15 @@
+[package]
+name = "detect"
+version = "0.1.0"
+edition = "2024"
+description = "Application-level signal processing examples and CA-CFAR detector validation over dsp-core."
+
+[dependencies]
+fixed = { path = "../fixed", version = ">=0.1" }
+ring-buf = { path = "../ring-buf", version = ">=0.1" }
+dsp-core = { path = "../dsp-core", version = ">=0.1" }
+
+[features]
+default = []
+error-text = ["ring-buf/error-text", "dsp-core/error-text"]
+ffi = ["ring-buf/ffi"]

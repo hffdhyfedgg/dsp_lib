@@ -65,6 +65,7 @@ dependencies = [
 name = "fixed-conformance"
 version = "0.1.0"
 dependencies = [
+ "algebras",
  "fixed",
 ]
 

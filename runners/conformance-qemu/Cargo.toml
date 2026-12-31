@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "conformance-qemu"
+version = "0.1.0"
+edition = "2024"
+description = "QEMU Cortex-M4F (ARMv7E-M) conformance runner for fixed-conformance."
+
+[dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+fixed-conformance = { path = "../../fixed-conformance", default-features = false }
+panic-halt = "1.0"
+
+[features]
+default = ["fixed-arm-v7em"]
+fixed-arm-v7em = ["fixed-conformance/fixed-arm-v7em"]
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+overflow-checks = false
+debug-assertions = false

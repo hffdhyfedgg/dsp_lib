@@ -2,9 +2,10 @@
 name = "fixed-conformance"
 version = "0.1.0"
 edition = "2024"
-description = "Cross-platform no_std conformance test runner stub for fixed (x86 / QEMU / STM32)."
+description = "Cross-platform no_std conformance test suite for fixed (x86 / QEMU / STM32)."
 
 [dependencies]
+algebras = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/algebras", default-features = false }
 fixed = { path = "../fixed", default-features = false }
 
 [features]

@@ -1,21 +1,25 @@
-//! Заготовка единого `#![no_std]` раннера тестов идентичности `fixed` между x86, QEMU и STM32.
+//! Единый `#![no_std]` набор тестов побитовой идентичности `fixed` для x86, QEMU и STM32.
 //!
-//! Один и тот же код (`run_all`) подключается на всех платформах через реализацию [`TestReporter`]:
-//! - на **x86** (`cargo test`): проверка `summary.failed == 0` и эталонного хеша `digest`;
-//! - на **QEMU** (`cortex-m-rt` + `semihosting`): вывод результатов и код возврата;
-//! - на **STM32** (HIL): вывод через RTT/`defmt` или UART.
+//! Один и тот же код ([`run_all`] / [`run_and_verify`]) исполняется на всех платформах
+//! через реализацию [`TestReporter`]:
+//! - на **x86** (`cargo test`, бэкенд `basic`): эталонный прогон, проверка всех контрактов и [`EXPECTED_DIGEST`];
+//! - в **QEMU** (отдельный крейт `runners/conformance-qemu` на `cortex-m-rt` + `cortex-m-semihosting`):
+//!   прогон бэкенда `fixed-arm-v7em` (и контрольно `basic`) и сверка с [`EXPECTED_DIGEST`] (0 ULP);
+//! - на **STM32** (HIL, Эпоха 6): вывод через RTT/`defmt` или UART и сверка с [`EXPECTED_DIGEST`].
 
 #![no_std]
 
-use fixed::{FixedI32, I16F15, I32F16};
+pub mod suites;
 
 /// Потоковый приёмник результатов тестов (зависит от платформы запуска).
 pub trait TestReporter {
+    /// Вызывается при успешном прохождении набора с его локальным хешем `digest`.
     fn on_pass(&mut self, name: &'static str, digest: u32);
+    /// Вызывается при провале набора (или расхождении общего хеша `EXPECTED_DIGEST`).
     fn on_fail(&mut self, name: &'static str, expected: i64, actual: i64);
 }
 
-/// Итоговая сводка прогона.
+/// Итоговая сводка прогона всех сьютов.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSummary {
     pub passed: u32,
@@ -23,6 +27,15 @@ pub struct TestSummary {
     /// Общий контрольный хеш FNV-1a (32 бита) сырых битов всех проверенных результатов.
     pub digest: u32,
 }
+
+/// Эталонный 32-битный хеш FNV-1a полного прогона [`run_all`] на эталонном бэкенде `basic` (x86).
+///
+/// Любое отклонение в 1 бит (1 ULP) на ARMv7E-M (`fixed-arm-v7em`) меняет `summary.digest`
+/// и фиксируется функцией [`run_and_verify`] как провал `"digest_mismatch"`.
+pub const EXPECTED_DIGEST: u32 = 0x0D4D_61A8;
+
+/// Общее число тестовых кейсов в [`run_all`].
+pub const EXPECTED_CASES: u32 = 18;
 
 /// Минималистичный 32-битный FNV-1a для побитовой сверки x86 / QEMU / STM32.
 #[derive(Debug, Clone, Copy)]
@@ -38,11 +51,56 @@ impl Fnv1a32 {
     }
 
     #[inline(always)]
-    pub fn push_i32(&mut self, v: i32) {
-        for b in v.to_le_bytes() {
-            self.0 ^= b as u32;
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u32::from(b);
             self.0 = self.0.wrapping_mul(Self::PRIME);
         }
+    }
+
+    #[inline(always)]
+    pub fn push_bool(&mut self, v: bool) {
+        self.push_u8(u8::from(v));
+    }
+
+    #[inline(always)]
+    pub fn push_u8(&mut self, v: u8) {
+        self.push_bytes(&[v]);
+    }
+
+    #[inline(always)]
+    pub fn push_i8(&mut self, v: i8) {
+        self.push_bytes(&v.to_le_bytes());
+    }
+
+    #[inline(always)]
+    pub fn push_u16(&mut self, v: u16) {
+        self.push_bytes(&v.to_le_bytes());
+    }
+
+    #[inline(always)]
+    pub fn push_i16(&mut self, v: i16) {
+        self.push_bytes(&v.to_le_bytes());
+    }
+
+    #[inline(always)]
+    pub fn push_u32(&mut self, v: u32) {
+        self.push_bytes(&v.to_le_bytes());
+    }
+
+    #[inline(always)]
+    pub fn push_i32(&mut self, v: i32) {
+        self.push_bytes(&v.to_le_bytes());
+    }
+
+    #[inline(always)]
+    pub fn push_u64(&mut self, v: u64) {
+        self.push_bytes(&v.to_le_bytes());
+    }
+
+    #[inline(always)]
+    pub fn push_i64(&mut self, v: i64) {
+        self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
@@ -57,56 +115,73 @@ impl Default for Fnv1a32 {
     }
 }
 
-/// Запускает базовый набор smoke-проверок идентичности `fixed`.
-///
-/// Полный набор векторов и раннеры под QEMU / STM32 будут добавлены в отдельной эпохе.
+/// Внутренний контекст прогона сьютов, накапливающий счётчики и общий хеш.
+pub struct SuiteContext<'a, R: TestReporter> {
+    reporter: &'a mut R,
+    passed: u32,
+    failed: u32,
+    total: Fnv1a32,
+}
+
+impl<'a, R: TestReporter> SuiteContext<'a, R> {
+    fn new(reporter: &'a mut R) -> Self {
+        Self {
+            reporter,
+            passed: 0,
+            failed: 0,
+            total: Fnv1a32::new(),
+        }
+    }
+
+    /// Фиксирует завершение одного кейса: подмешивает его `case_digest` в общий хеш
+    /// и уведомляет [`TestReporter`].
+    pub fn finish_case(&mut self, name: &'static str, ok: bool, case_digest: u32) {
+        self.total.push_u32(case_digest);
+        if ok {
+            self.passed += 1;
+            self.reporter.on_pass(name, case_digest);
+        } else {
+            self.failed += 1;
+            self.reporter.on_fail(name, 1, 0);
+        }
+    }
+
+    fn into_summary(self) -> TestSummary {
+        TestSummary {
+            passed: self.passed,
+            failed: self.failed,
+            digest: self.total.finish(),
+        }
+    }
+}
+
+/// Запускает полный набор векторов `fixed-conformance` (арифметика, MAC, элементарные функции,
+/// преобразования, `algebras`).
 pub fn run_all<R: TestReporter>(reporter: &mut R) -> TestSummary {
-    let mut passed = 0_u32;
-    let mut failed = 0_u32;
-    let mut total = Fnv1a32::new();
+    let mut ctx = SuiteContext::new(reporter);
+    suites::arith::run(&mut ctx);
+    suites::mac::run(&mut ctx);
+    suites::elementary::run(&mut ctx);
+    suites::conversions::run(&mut ctx);
+    suites::algebras::run(&mut ctx);
+    ctx.into_summary()
+}
 
-    // 1. Луговое деление на ноль
-    let mut h = Fnv1a32::new();
-    let d0 = I16F15::ONE / I16F15::ZERO;
-    h.push_i32(d0.to_bits() as i32);
-    total.push_i32(d0.to_bits() as i32);
-    if d0 == I16F15::ZERO {
-        passed += 1;
-        reporter.on_pass("meadow_div_zero", h.finish());
-    } else {
-        failed += 1;
-        reporter.on_fail("meadow_div_zero", 0, d0.to_bits() as i64);
+/// Запускает [`run_all`] и дополнительно сверяет итоговый `digest` с эталонным [`EXPECTED_DIGEST`].
+///
+/// Возвращает `TestSummary`, где при несовпадении `digest` инкрементируется `failed`
+/// и вызывается `reporter.on_fail("digest_mismatch", EXPECTED_DIGEST, summary.digest)`.
+pub fn run_and_verify<R: TestReporter>(reporter: &mut R) -> TestSummary {
+    let mut summary = run_all(reporter);
+    if summary.digest != EXPECTED_DIGEST {
+        summary.failed += 1;
+        reporter.on_fail(
+            "digest_mismatch",
+            i64::from(EXPECTED_DIGEST),
+            i64::from(summary.digest),
+        );
     }
-
-    // 2. Быстрый корень и элементарные функции (sqrt_fast, log2, exp2, powi)
-    let mut h2 = Fnv1a32::new();
-    let four = I32F16::from_int(4);
-    let r_sqrt = four.sqrt_fast();
-    let r_log2 = FixedI32::<16>::from_int(8).log2();
-    let r_exp2 = FixedI32::<16>::from_int(3).exp2();
-    let r_powi = FixedI32::<16>::from_int(2).powi(-1);
-    for v in [r_sqrt, r_log2, r_exp2, r_powi] {
-        let bits = v.to_bits();
-        h2.push_i32(bits);
-        total.push_i32(bits);
-    }
-    let ok = (r_sqrt.to_bits() - I32F16::from_int(2).to_bits()).abs() <= 4
-        && (r_log2.to_bits() - I32F16::from_int(3).to_bits()).abs() <= 8
-        && (r_exp2.to_bits() - I32F16::from_int(8).to_bits()).abs() <= 16
-        && (r_powi.to_bits() - (I32F16::ONE / I32F16::from_int(2)).to_bits()).abs() <= 8;
-    if ok {
-        passed += 1;
-        reporter.on_pass("elementary_smoke", h2.finish());
-    } else {
-        failed += 1;
-        reporter.on_fail("elementary_smoke", 0, r_sqrt.to_bits() as i64);
-    }
-
-    TestSummary {
-        passed,
-        failed,
-        digest: total.finish(),
-    }
+    summary
 }
 
 #[cfg(test)]
@@ -121,11 +196,11 @@ mod tests {
     }
 
     #[test]
-    fn conformance_stub_passes_on_host() {
+    fn conformance_suite_passes_on_host() {
         let mut r = NullReporter;
-        let summary = run_all(&mut r);
+        let summary = run_and_verify(&mut r);
         assert_eq!(summary.failed, 0);
-        assert_eq!(summary.passed, 2);
-        assert_ne!(summary.digest, 0);
+        assert_eq!(summary.passed, EXPECTED_CASES);
+        assert_eq!(summary.digest, EXPECTED_DIGEST);
     }
 }

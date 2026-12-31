@@ -10,7 +10,9 @@ use core::ops::{Bound, RangeBounds};
 use core::ops::{Index, IndexMut};
 
 use crate::error::{CBufError, CBufResult};
-use crate::traits::RingBuffer;
+use collections_traits::{bounded_get, Bounded, Circular, Collection, Overwrite, Sequence};
+
+use crate::traits::{Pow2CircularBuffer, CircularBuffer, ValidatedPow2, validate_pow2_capacity};
 
 // =============================================================================
 // Итераторы
@@ -274,7 +276,7 @@ impl<T> CBuf2N<T> {
     ///   или `from_raw_parts` поверх инициализированной памяти.
     #[inline]
     pub unsafe fn from_raw_uninit(ptr: *mut T, size: usize) -> CBufResult<Self> {
-        <Self as RingBuffer>::check_size(size)?;
+        let size = validate_pow2_capacity(size)?.into_inner();
         if ptr.is_null() {
             return Err(CBufError::NullPointer);
         }
@@ -422,6 +424,36 @@ impl<T> CBuf2N<T> {
         }
     }
 
+    /// Тотальная запись нового отсчёта с возвратом вытесненного старейшего элемента.
+    ///
+    /// Выполняется за `O(1)` без ветвлений и без `Option`/`Result`.
+    #[inline(always)]
+    pub fn overwrite(&mut self, item: T) -> T {
+        self.head = self.head.wrapping_add(1) & self.mask;
+        unsafe { core::ptr::replace(self.ptr.add(self.head), item) }
+    }
+
+    /// Создаёт буфер поверх неинициализированной памяти с уже валидированной ёмкостью `2^k`.
+    ///
+    /// # Safety
+    /// Те же требования безопасности, что у [`CBuf2N::from_raw_uninit`].
+    #[inline]
+    pub unsafe fn from_validated_uninit(ptr: *mut T, size: ValidatedPow2) -> CBufResult<Self> {
+        let size = size.into_inner();
+        if ptr.is_null() {
+            return Err(CBufError::NullPointer);
+        }
+        if !ptr.is_aligned() {
+            return Err(CBufError::Misaligned);
+        }
+        Ok(Self {
+            ptr,
+            head: size.wrapping_sub(1),
+            mask: size.wrapping_sub(1),
+            _marker: PhantomData,
+        })
+    }
+
     #[inline(always)]
     pub fn clear(&mut self) {
         self.head = self.mask;
@@ -559,29 +591,99 @@ impl<T> CBuf2N<T> {
             _marker: PhantomData,
         }
     }
+    #[inline]
+    pub fn for_each<F: FnMut(&T)>(&self, f: F) {
+        self.iter().for_each(f);
+    }
+
+    #[inline]
+    pub fn for_each_mut<F: FnMut(&mut T)>(&mut self, f: F) {
+        self.iter_mut().for_each(f);
+    }
+
+    #[inline]
+    pub fn all<F: FnMut(&T) -> bool>(&self, f: F) -> bool {
+        self.iter().all(f)
+    }
+
+    #[inline]
+    pub fn any<F: FnMut(&T) -> bool>(&self, f: F) -> bool {
+        self.iter().any(f)
+    }
+
+    #[inline]
+    pub fn zip<U, I: IntoIterator<Item = U>, F: FnMut(&T, U)>(&self, other: I, mut f: F) {
+        self.iter().zip(other).for_each(|(a, b)| f(a, b));
+    }
 }
 
-impl<T> RingBuffer for CBuf2N<T> {
+impl<T> Collection for CBuf2N<T> {
     type Item = T;
-    type Iter<'a>
-        = CBufIter<'a, T>
-    where
-        Self: 'a;
-    type IterMut<'a>
-        = CBufIterMut<'a, T>
-    where
-        Self: 'a;
 
     #[inline]
-    unsafe fn from_raw_uninit(ptr: *mut T, size: usize) -> CBufResult<Self> {
-        unsafe { CBuf2N::from_raw_uninit(ptr, size) }
+    fn fold<'a, B, F>(&'a self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, &'a T) -> B,
+    {
+        let (older, newer) = self.as_slices();
+        let acc = older.iter().fold(init, &mut f);
+        newer.iter().fold(acc, f)
     }
 
-    #[inline]
-    fn into_raw_parts(self) -> (*mut T, usize, usize) {
-        CBuf2N::into_raw_parts(self)
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.size()
+    }
+}
+
+impl<T> Sequence for CBuf2N<T> {
+    #[inline(always)]
+    fn get(&self, index: usize) -> Option<&T> {
+        bounded_get(self, index)
+    }
+}
+
+impl<T> Bounded for CBuf2N<T> {
+    #[inline(always)]
+    fn limit(&self) -> usize {
+        self.size()
+    }
+}
+
+impl<T> Circular for CBuf2N<T> {
+    #[inline(always)]
+    fn circular_get(&self, index: usize) -> &T {
+        let phys = self.oldest_index().wrapping_add(index) & self.mask;
+        unsafe { &*self.ptr.add(phys) }
     }
 
+    #[inline(always)]
+    fn circular_at(&self, index: isize) -> &T {
+        let phys = self.oldest_index().wrapping_add(index as usize) & self.mask;
+        unsafe { &*self.ptr.add(phys) }
+    }
+}
+
+impl<T> Overwrite for CBuf2N<T> {
+    #[inline(always)]
+    fn overwrite(&mut self, item: T) -> T {
+        CBuf2N::overwrite(self, item)
+    }
+}
+
+impl<T> CircularBuffer for CBuf2N<T> {
+    #[inline(always)]
+    fn sample_lag(&self, lag: usize) -> &T {
+        self.get(lag as isize)
+    }
+
+    #[inline(always)]
+    fn as_slices(&self) -> (&[T], &[T]) {
+        CBuf2N::as_slices(self)
+    }
+}
+
+impl<T> Pow2CircularBuffer for CBuf2N<T> {
     #[inline(always)]
     fn mask(&self) -> usize {
         CBuf2N::mask(self)
@@ -590,36 +692,6 @@ impl<T> RingBuffer for CBuf2N<T> {
     #[inline(always)]
     fn head(&self) -> usize {
         CBuf2N::head(self)
-    }
-
-    #[inline(always)]
-    fn as_ptr(&self) -> *const T {
-        CBuf2N::as_ptr(self)
-    }
-
-    #[inline(always)]
-    fn as_mut_ptr(&mut self) -> *mut T {
-        CBuf2N::as_mut_ptr(self)
-    }
-
-    #[inline(always)]
-    fn push(&mut self, item: T) {
-        CBuf2N::push(self, item);
-    }
-
-    #[inline(always)]
-    fn clear(&mut self) {
-        CBuf2N::clear(self);
-    }
-
-    #[inline]
-    fn iter(&self) -> CBufIter<'_, T> {
-        CBuf2N::iter(self)
-    }
-
-    #[inline]
-    fn iter_mut(&mut self) -> CBufIterMut<'_, T> {
-        CBuf2N::iter_mut(self)
     }
 }
 
@@ -1130,8 +1202,13 @@ mod tests {
 
     #[test]
     fn generic_code_over_the_trait() {
-        fn newest_sum<R: RingBuffer<Item = i32>>(buf: &R, n: usize) -> i32 {
-            buf.iter().take(n).copied().sum()
+        fn newest_sum<R: CircularBuffer<Item = i32>>(buf: &R, n: usize) -> i32 {
+            let take = n.min(buf.len());
+            let mut sum = 0;
+            for lag in 0..take {
+                sum += *buf.sample_lag(lag);
+            }
+            sum
         }
 
         let mut storage = Raw::<i32, 4>::new();
@@ -1298,5 +1375,114 @@ mod tests {
     fn test_cbuf2n_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<CBuf2N<i16>>();
+    }
+
+    #[test]
+    fn cbuf2n_satisfies_collections_traits_laws() {
+        use collections_traits::laws::{
+            BoundedLaws, CollectionLaws, OverwriteLaws, CircularLaws, SequenceLaws,
+        };
+        use verify_core::{CheckConfig, Sample};
+
+        struct OwnedCBuf4 {
+            storage: std::boxed::Box<[i32; 4]>,
+            buf: CBuf2N<i32>,
+        }
+
+        impl core::fmt::Debug for OwnedCBuf4 {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.debug_list().entries(self.buf.iter()).finish()
+            }
+        }
+
+        impl Clone for OwnedCBuf4 {
+            fn clone(&self) -> Self {
+                let mut storage = std::boxed::Box::new([0i32; 4]);
+                let (older, newer) = self.buf.as_slices();
+                let mut i = 0;
+                for &v in older.iter().chain(newer.iter()) {
+                    storage[i] = v;
+                    i += 1;
+                }
+                let ptr = storage.as_mut_ptr();
+                let buf = unsafe { CBuf2N::from_raw_parts(ptr, 4).unwrap() };
+                Self { storage, buf }
+            }
+        }
+
+        impl Sample for OwnedCBuf4 {
+            fn sample(count: usize) -> Vec<Self> {
+                let seeds = [
+                    [1, 2, 3, 4],
+                    [10, 20, 30, 40],
+                    [-5, 0, 5, 10],
+                    [7, 7, 7, 7],
+                ];
+                seeds
+                    .into_iter()
+                    .take(count)
+                    .map(|arr| {
+                        let mut storage = std::boxed::Box::new(arr);
+                        let ptr = storage.as_mut_ptr();
+                        let buf = unsafe { CBuf2N::from_raw_parts(ptr, 4).unwrap() };
+                        Self { storage, buf }
+                    })
+                    .collect()
+            }
+        }
+
+        impl Collection for OwnedCBuf4 {
+            type Item = i32;
+            fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
+            where
+                F: FnMut(B, &'a i32) -> B,
+            {
+                let _ = &self.storage;
+                self.buf.fold(init, f)
+            }
+            fn len(&self) -> usize {
+                Collection::len(&self.buf)
+            }
+        }
+        impl Sequence for OwnedCBuf4 {
+            fn get(&self, index: usize) -> Option<&i32> {
+                Sequence::get(&self.buf, index)
+            }
+        }
+        impl Bounded for OwnedCBuf4 {
+            fn limit(&self) -> usize {
+                Bounded::limit(&self.buf)
+            }
+        }
+        impl Circular for OwnedCBuf4 {
+            fn circular_get(&self, index: usize) -> &i32 {
+                self.buf.circular_get(index)
+            }
+            fn circular_at(&self, index: isize) -> &i32 {
+                self.buf.circular_at(index)
+            }
+        }
+        impl Overwrite for OwnedCBuf4 {
+            fn overwrite(&mut self, item: i32) -> i32 {
+                self.buf.overwrite(item)
+            }
+        }
+
+        let cfg = CheckConfig::default();
+        let samples = OwnedCBuf4::sample(4);
+        assert!(<OwnedCBuf4 as CollectionLaws>::verify(&cfg, &samples).is_ok());
+        assert!(<OwnedCBuf4 as SequenceLaws>::verify(&cfg, &samples).is_ok());
+        assert!(<OwnedCBuf4 as BoundedLaws>::verify(&cfg, &samples).is_ok());
+        assert!(<OwnedCBuf4 as CircularLaws>::verify(&cfg, &samples).is_ok());
+        assert!(<OwnedCBuf4 as OverwriteLaws>::verify(&cfg, &samples).is_ok());
+
+        // Проверка согласованности sample_lag с хронологическим Ring
+        let mut s = OwnedCBuf4::sample(1).pop().unwrap();
+        let evicted = s.buf.push_sample(99);
+        assert_eq!(evicted, 1);
+        assert_eq!(*s.buf.sample_lag(0), 99);
+        assert_eq!(*s.buf.sample_lag(1), 4);
+        assert_eq!(*s.buf.circular_get(0), 2);
+        assert_eq!(*s.buf.circular_get(3), 99);
     }
 }

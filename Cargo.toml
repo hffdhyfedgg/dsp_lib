@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["fixed", "ring-buf", "dsp-core", "detect", "probe", "collections-traits"]
+members = ["fixed", "ring-buf", "dsp-core", "detect", "probe"]
 
 [profile.release]
 panic = "abort"

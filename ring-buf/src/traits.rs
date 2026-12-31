@@ -1,503 +1,100 @@
-//! Общий интерфейс кольцевых буферов.
+//! Иерархия трейтов кольцевых буферов поверх `collections-traits` и `basic-abstracts`.
 //!
-//! Весь интерфейс вынесен сюда, чтобы его можно было переиспользовать для других
-//! реализаций. Трейт рассчитан **только на статическую диспетчеризацию**.
+//! - [`PowerOfTwoCapacity`] / [`ValidatedPow2`] — предикат и валидированный тип ёмкости $2^k$
+//!   из `basic-abstracts` для однократной проверки при конструировании.
+//! - [`CircularBuffer`] — универсальный тотальный трейт кольцевого буфера поверх
+//!   `collections_traits::{Circular, Bounded, Overwrite}`: ноль `Option`/`Result` и минимум
+//!   ветвлений на горячем пути.
+//! - [`Pow2CircularBuffer`] — частный случай [`CircularBuffer`] с ёмкостью $2^k$, задающий
+//!   индексацию одной побитовой маской `& mask` без целочисленного деления.
 
-use core::iter::FusedIterator;
-use core::slice;
+use basic_abstracts::predicate::{Predicate, Validated};
+use collections_traits::{Bounded, Circular, Overwrite};
 
 use crate::error::{CBufError, CBufResult};
 
-// !!!!
-// ВАЖНО: мы отказались от verus сейчас -- verus это не используемый код. Я его оставляю на будущее, когда мы снова вернёмся к формальной верификации кода!
-// !!!!
-// Ghost-импорты для контрактов трейта.
-#[cfg(any(verus_only, feature = "verus"))]
-use crate::verify::{is_power_of_two, phys_index_math};
+/// Предикат допустимой ёмкости буфера $2^k$: `size > 0 && size.is_power_of_two()`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PowerOfTwoCapacity;
 
-#[cfg(any(verus_only, feature = "verus"))]
-use vstd::prelude::*;
-
-#[cfg(any(verus_only, feature = "verus"))]
-verus! {
-
-pub trait RingBuffer {
-    type Item;
-    type Iter<'a>: Iterator<Item = &'a Self::Item>
-        + DoubleEndedIterator
-        + ExactSizeIterator
-        + FusedIterator
-    where
-        Self: 'a;
-    type IterMut<'a>: Iterator<Item = &'a mut Self::Item>
-        + DoubleEndedIterator
-        + ExactSizeIterator
-        + FusedIterator
-    where
-        Self: 'a;
-
-    // =========================================================================
-    // Примитивы, которые обязана определить конкретная реализация
-    // =========================================================================
-
-    /// Создаёт кольцевой буфер поверх неинициализированной внешней памяти.
-    ///
-    /// # Safety
-    /// * `ptr` валиден для записи `size * size_of::<T>()` байт и выровнен для `T`.
-    /// * Чтение до полного заполнения (`size` вызовов `push`) — неопределённое поведение (UB).
-    unsafe fn from_raw_uninit(ptr: *mut Self::Item, size: usize) -> CBufResult<Self>
-    where
-        Self: Sized;
-
-    fn into_raw_parts(self) -> (*mut Self::Item, usize, usize)
-    where
-        Self: Sized;
-
-    fn mask(&self) -> (m: usize)
-        ensures
-            m < usize::MAX,
-            is_power_of_two(m as int + 1);
-
-    fn head(&self) -> (h: usize)
-        ensures
-            h <= self.mask();
-
-    fn as_ptr(&self) -> *const Self::Item;
-    fn as_mut_ptr(&mut self) -> *mut Self::Item;
-
-    fn push(&mut self, item: Self::Item);
-    fn clear(&mut self);
-    fn iter(&self) -> Self::Iter<'_>;
-    fn iter_mut(&mut self) -> Self::IterMut<'_>;
-
-    // =========================================================================
-    // Размер и состояние
-    // =========================================================================
-
+impl Predicate<usize> for PowerOfTwoCapacity {
     #[inline(always)]
-    fn size(&self) -> (s: usize)
-        ensures
-            s as int == self.mask() as int + 1,
-    {
-        self.mask().wrapping_add(1)
-    }
-
-    #[inline(always)]
-    fn len(&self) -> usize {
-        self.size()
-    }
-
-    #[inline(always)]
-    fn is_empty(&self) -> bool {
-        false
-    }
-
-    #[inline(always)]
-    fn is_full(&self) -> bool {
-        true
-    }
-
-    #[inline(always)]
-    fn oldest_index(&self) -> (idx: usize)
-        ensures
-            idx == (self.head().wrapping_add(1) & self.mask()),
-    {
-        self.head().wrapping_add(1) & self.mask()
-    }
-
-    // =========================================================================
-    // Индексация
-    // =========================================================================
-
-    #[inline(always)]
-    fn phys_index(&self, index: isize) -> (p: usize)
-        ensures
-            p as int == phys_index_math(self.head() as int, self.mask() as int, index as int),
-    {
-        self.head().wrapping_sub(index as usize) & self.mask()
-    }
-
-    // =========================================================================
-    // Срезы
-    // =========================================================================
-
-    #[inline]
-    #[cfg_attr(verus_only, verifier::external_body)]
-    fn as_slices(&self) -> (&[Self::Item], &[Self::Item]) {
-        let start = self.oldest_index();
-        let size = self.size();
-        let first = size.wrapping_sub(start);
-        unsafe {
-            (
-                slice::from_raw_parts(self.as_ptr().add(start), first),
-                slice::from_raw_parts(self.as_ptr(), size.wrapping_sub(first)),
-            )
-        }
-    }
-
-    #[inline]
-    #[cfg_attr(verus_only, verifier::external_body)]
-    fn as_slices_mut(&mut self) -> (&mut [Self::Item], &mut [Self::Item]) {
-        let start = self.oldest_index();
-        let size = self.size();
-        let first = size.wrapping_sub(start);
-        unsafe {
-            (
-                slice::from_raw_parts_mut(self.as_mut_ptr().add(start), first),
-                slice::from_raw_parts_mut(self.as_mut_ptr(), size.wrapping_sub(first)),
-            )
-        }
-    }
-
-    // =========================================================================
-    // Конструкторы
-    // =========================================================================
-
-    #[inline]
-    unsafe fn from_raw_parts(ptr: *mut Self::Item, size: usize) -> CBufResult<Self>
-    where
-        Self: Sized,
-    {
-        unsafe { Self::from_raw_uninit(ptr, size) }
-    }
-
-    #[inline]
-    unsafe fn from_elem(ptr: *mut Self::Item, size: usize, val: &Self::Item) -> CBufResult<Self>
-    where
-        Self: Sized,
-        Self::Item: Clone,
-    {
-        let buf = unsafe { Self::from_raw_uninit(ptr, size)? };
-        unsafe {
-            (0..size)
-                .map(|i| ptr.add(i))
-                .for_each(|slot| slot.write(val.clone()));
-        }
-        Ok(buf)
-    }
-
-    #[inline]
-    unsafe fn from_slice(ptr: *mut Self::Item, src: &[Self::Item]) -> CBufResult<Self>
-    where
-        Self: Sized,
-        Self::Item: Clone,
-    {
-        let size = src.len();
-        let buf = unsafe { Self::from_raw_uninit(ptr, size)? };
-        unsafe {
-            (0..size)
-                .map(|i| ptr.add(i))
-                .zip(src.iter())
-                .for_each(|(slot, v)| slot.write(v.clone()));
-        }
-        Ok(buf)
-    }
-
-    // =========================================================================
-    // Методы коллекций
-    // =========================================================================
-
-    #[inline]
-    fn for_each<F>(&self, f: F)
-    where
-        F: FnMut(&Self::Item),
-    {
-        self.iter().for_each(f)
-    }
-
-    #[inline]
-    fn for_each_mut<F>(&mut self, f: F)
-    where
-        F: FnMut(&mut Self::Item),
-    {
-        self.iter_mut().for_each(f)
-    }
-
-    #[inline]
-    fn zip<U, I, F>(&self, other: I, mut f: F)
-    where
-        I: IntoIterator<Item = U>,
-        F: FnMut(&Self::Item, U),
-    {
-        self.iter().zip(other).for_each(|(a, b)| f(a, b))
-    }
-
-    #[inline]
-    fn fold<B, F>(&self, init: B, f: F) -> B
-    where
-        F: FnMut(B, &Self::Item) -> B,
-    {
-        self.iter().fold(init, f)
-    }
-
-    #[inline]
-    fn all<F>(&self, f: F) -> bool
-    where
-        F: FnMut(&Self::Item) -> bool,
-    {
-        self.iter().all(f)
-    }
-
-    #[inline]
-    fn any<F>(&self, f: F) -> bool
-    where
-        F: FnMut(&Self::Item) -> bool,
-    {
-        self.iter().any(f)
-    }
-
-    #[inline]
-    fn clear_with(&mut self, val: &Self::Item)
-    where
-        Self::Item: Clone,
-    {
-        self.iter_mut().for_each(|slot| *slot = val.clone());
-        self.clear();
-    }
-
-    #[inline]
-    fn check_size(size: usize) -> CBufResult<()> {
-        if size == 0 {
-            return Err(CBufError::CapacityZero);
-        }
-        if !size.is_power_of_two() {
-            return Err(CBufError::NotPowerOfTwo);
-        }
-        Ok(())
+    fn check(&self, value: &usize) -> bool {
+        *value > 0 && value.is_power_of_two()
     }
 }
 
-} // verus!
+/// Валидированная ёмкость $2^k$ (`size > 0 && size.is_power_of_two()`).
+pub type ValidatedPow2 = Validated<usize, PowerOfTwoCapacity>;
 
-pub trait Ring {}
+/// Однократная холодная валидация ёмкости $2^k$ через `basic_abstracts::Validated`.
+#[inline]
+pub fn validate_pow2_capacity(size: usize) -> CBufResult<ValidatedPow2> {
+    if size == 0 {
+        return Err(CBufError::CapacityZero);
+    }
+    Validated::try_new_with(size, &PowerOfTwoCapacity, |_| CBufError::NotPowerOfTwo)
+}
 
-#[cfg(not(any(verus_only, feature = "verus")))]
-pub trait RingBuffer {
-    type Item;
-    type Iter<'a>: Iterator<Item = &'a Self::Item>
-        + DoubleEndedIterator
-        + ExactSizeIterator
-        + FusedIterator
-    where
-        Self: 'a;
-    type IterMut<'a>: Iterator<Item = &'a mut Self::Item>
-        + DoubleEndedIterator
-        + ExactSizeIterator
-        + FusedIterator
-    where
-        Self: 'a;
+/// Универсальный тотальный кольцевой буфер поверх иерархии `collections-traits`.
+///
+/// Супертрейты фиксируют математическую модель:
+/// - `Collection` / `Sequence`: конечная последовательность длины `len >= 1`
+///   в хронологическом порядке (`0` — самый старый, `len - 1` — самый свежий);
+/// - `Circular`: тотальный циклический доступ по `ℤ/len` (`circular_get`, `circular_at`);
+/// - `Bounded`: фиксированная ёмкость (`limit() == len()`);
+/// - `Overwrite`: тотальная запись нового отсчёта с возвратом вытесненного старейшего.
+pub trait CircularBuffer: Circular + Bounded + Overwrite
+where
+    Self::Item: Sized,
+{
+    /// Тотальный доступ по задержке `lag` (`0` — самый свежий отсчёт `x[n]`,
+    /// `lag > 0` — отсчёт `x[n - lag]`) по модулю `len` без `Option`/`Result`.
+    #[inline(always)]
+    fn sample_lag(&self, lag: usize) -> &Self::Item {
+        self.circular_at((-1isize).wrapping_sub(lag as isize))
+    }
 
-    // =========================================================================
-    // Примитивы, которые обязана определить конкретная реализация
-    // =========================================================================
+    /// Тотальная запись нового отсчёта с вытеснением и возвратом старейшего.
+    #[inline(always)]
+    fn push_sample(&mut self, item: Self::Item) -> Self::Item {
+        self.overwrite(item)
+    }
 
-    /// Создаёт кольцевой буфер поверх неинициализированной внешней памяти.
-    ///
-    /// # Safety
-    /// * `ptr` валиден для записи `size * size_of::<T>()` байт и выровнен для `T`.
-    /// * Чтение до полного заполнения (`size` вызовов `push`) — неопределённое поведение (UB).
-    unsafe fn from_raw_uninit(ptr: *mut Self::Item, size: usize) -> CBufResult<Self>
-    where
-        Self: Sized;
+    /// Два смежных среза памяти в хронологическом порядке `(older, newer)`
+    /// для горячих циклов свёртки/скалярного произведения без ветвлений.
+    fn as_slices(&self) -> (&[Self::Item], &[Self::Item]);
+}
 
-    fn into_raw_parts(self) -> (*mut Self::Item, usize, usize)
-    where
-        Self: Sized;
-
+/// Частный случай [`CircularBuffer`] с ёмкостью $2^k$ (`mask = len - 1`).
+///
+/// Индексация выполняется одной побитовой маской `& self.mask()` за постоянное
+/// время без деления и ветвлений.
+pub trait Pow2CircularBuffer: CircularBuffer
+where
+    Self::Item: Sized,
+{
+    /// Битовая маска `len - 1` (`(mask + 1).is_power_of_two()`).
     fn mask(&self) -> usize;
 
+    /// Физический индекс самого свежего отсчёта (`0..=mask`).
     fn head(&self) -> usize;
 
-    fn as_ptr(&self) -> *const Self::Item;
-    fn as_mut_ptr(&mut self) -> *mut Self::Item;
-
-    fn push(&mut self, item: Self::Item);
-    fn clear(&mut self);
-    fn iter(&self) -> Self::Iter<'_>;
-    fn iter_mut(&mut self) -> Self::IterMut<'_>;
-
-    // =========================================================================
-    // Размер и состояние
-    // =========================================================================
-
+    /// Физический индекс элемента с задержкой `lag` за одну побитовую операцию.
     #[inline(always)]
-    fn size(&self) -> usize {
-        self.mask().wrapping_add(1)
+    fn phys_index(&self, lag: isize) -> usize {
+        self.head().wrapping_sub(lag as usize) & self.mask()
     }
 
-    #[inline(always)]
-    fn len(&self) -> usize {
-        self.size()
-    }
-
-    #[inline(always)]
-    fn is_empty(&self) -> bool {
-        false
-    }
-
-    #[inline(always)]
-    fn is_full(&self) -> bool {
-        true
-    }
-
+    /// Физический индекс самого старого отсчёта (`(head + 1) & mask`).
     #[inline(always)]
     fn oldest_index(&self) -> usize {
         self.head().wrapping_add(1) & self.mask()
     }
 
-    // =========================================================================
-    // Индексация
-    // =========================================================================
-
-    #[inline(always)]
-    fn phys_index(&self, index: isize) -> usize {
-        self.head().wrapping_sub(index as usize) & self.mask()
-    }
-
-    // =========================================================================
-    // Срезы
-    // =========================================================================
-
+    /// Холодная проверка ёмкости $2^k$.
     #[inline]
-    fn as_slices(&self) -> (&[Self::Item], &[Self::Item]) {
-        let start = self.oldest_index();
-        let size = self.size();
-        let first = size.wrapping_sub(start);
-        unsafe {
-            (
-                slice::from_raw_parts(self.as_ptr().add(start), first),
-                slice::from_raw_parts(self.as_ptr(), size.wrapping_sub(first)),
-            )
-        }
-    }
-
-    #[inline]
-    fn as_slices_mut(&mut self) -> (&mut [Self::Item], &mut [Self::Item]) {
-        let start = self.oldest_index();
-        let size = self.size();
-        let first = size.wrapping_sub(start);
-        unsafe {
-            (
-                slice::from_raw_parts_mut(self.as_mut_ptr().add(start), first),
-                slice::from_raw_parts_mut(self.as_mut_ptr(), size.wrapping_sub(first)),
-            )
-        }
-    }
-
-    // =========================================================================
-    // Конструкторы
-    // =========================================================================
-
-    #[inline]
-    unsafe fn from_raw_parts(ptr: *mut Self::Item, size: usize) -> CBufResult<Self>
-    where
-        Self: Sized,
-    {
-        unsafe { Self::from_raw_uninit(ptr, size) }
-    }
-
-    #[inline]
-    unsafe fn from_elem(ptr: *mut Self::Item, size: usize, val: &Self::Item) -> CBufResult<Self>
-    where
-        Self: Sized,
-        Self::Item: Clone,
-    {
-        let buf = unsafe { Self::from_raw_uninit(ptr, size)? };
-        unsafe {
-            (0..size)
-                .map(|i| ptr.add(i))
-                .for_each(|slot| slot.write(val.clone()));
-        }
-        Ok(buf)
-    }
-
-    #[inline]
-    unsafe fn from_slice(ptr: *mut Self::Item, src: &[Self::Item]) -> CBufResult<Self>
-    where
-        Self: Sized,
-        Self::Item: Clone,
-    {
-        let size = src.len();
-        let buf = unsafe { Self::from_raw_uninit(ptr, size)? };
-        unsafe {
-            (0..size)
-                .map(|i| ptr.add(i))
-                .zip(src.iter())
-                .for_each(|(slot, v)| slot.write(v.clone()));
-        }
-        Ok(buf)
-    }
-
-    // =========================================================================
-    // Методы коллекций
-    // =========================================================================
-
-    #[inline]
-    fn for_each<F>(&self, f: F)
-    where
-        F: FnMut(&Self::Item),
-    {
-        self.iter().for_each(f)
-    }
-
-    #[inline]
-    fn for_each_mut<F>(&mut self, f: F)
-    where
-        F: FnMut(&mut Self::Item),
-    {
-        self.iter_mut().for_each(f)
-    }
-
-    #[inline]
-    fn zip<U, I, F>(&self, other: I, mut f: F)
-    where
-        I: IntoIterator<Item = U>,
-        F: FnMut(&Self::Item, U),
-    {
-        self.iter().zip(other).for_each(|(a, b)| f(a, b))
-    }
-
-    #[inline]
-    fn fold<B, F>(&self, init: B, f: F) -> B
-    where
-        F: FnMut(B, &Self::Item) -> B,
-    {
-        self.iter().fold(init, f)
-    }
-
-    #[inline]
-    fn all<F>(&self, f: F) -> bool
-    where
-        F: FnMut(&Self::Item) -> bool,
-    {
-        self.iter().all(f)
-    }
-
-    #[inline]
-    fn any<F>(&self, f: F) -> bool
-    where
-        F: FnMut(&Self::Item) -> bool,
-    {
-        self.iter().any(f)
-    }
-
-    #[inline]
-    fn clear_with(&mut self, val: &Self::Item)
-    where
-        Self::Item: Clone,
-    {
-        self.iter_mut().for_each(|slot| *slot = val.clone());
-        self.clear();
-    }
-
-    #[inline]
-    fn check_size(size: usize) -> CBufResult<()> {
-        if size == 0 {
-            return Err(CBufError::CapacityZero);
-        }
-        if !size.is_power_of_two() {
-            return Err(CBufError::NotPowerOfTwo);
-        }
-        Ok(())
+    fn check_size(size: usize) -> CBufResult<ValidatedPow2> {
+        validate_pow2_capacity(size)
     }
 }

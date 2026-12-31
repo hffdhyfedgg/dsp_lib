@@ -4,7 +4,7 @@
 //! изолирована здесь, в крейте `detect`. Ядро `dsp-core` полностью агностично к CFAR.
 //!
 //! # Архитектура (`A-03`, `C-03`, `C-04`)
-//! - `FilterBankSoA<I16F15, K, L>` с потоковым обходом `fold_outputs_i16f15` (стек $O(1)$ по `K`).
+//! - `FilterBankStage<I16F15, C, CBuf2N<I16F15>, K, L>` с потоковым обходом `fold_outputs_i16f15` (стек $O(1)$ по `K`).
 //! - Энергия через `Square` (`I16F15 -> U32F30`, без сдвига, `N-07`).
 //! - Единая история энергий `CBuf2N<U32F30>` (одна голова записи, ёмкость `>= W + N + 1`).
 //! - Скользящая сумма `SlidingSum<u64>` с переносящей арифметикой (`A-09`, `A-12`).
@@ -14,7 +14,7 @@
 use core::mem::{align_of, offset_of, size_of};
 use core::num::NonZeroUsize;
 use dsp_core::{
-    max_reduce_op, FilterBankError, FilterBankSoA, SlidingSum, Stage, MAX_REDUCE_IDENTITY,
+    max_reduce_op, FilterBankStage, FilterError, SlidingSum, Stage, MAX_REDUCE_IDENTITY,
 };
 use fixed::{FixedBits, GradedMul, Square, I16F15, U32F16, U32F30, U64F30};
 use ring_buf::{CBuf2N, CBufError};
@@ -79,7 +79,7 @@ pub enum CfarError {
     /// Ошибка инициализации кольцевого буфера сигнала или истории.
     CBuf(CBufError),
     /// Ошибка инициализации банка фильтров.
-    FilterBank(FilterBankError),
+    FilterBank(FilterError),
 }
 
 impl From<CBufError> for CfarError {
@@ -89,9 +89,9 @@ impl From<CBufError> for CfarError {
     }
 }
 
-impl From<FilterBankError> for CfarError {
+impl From<FilterError> for CfarError {
     #[inline]
-    fn from(err: FilterBankError) -> Self {
+    fn from(err: FilterError) -> Self {
         Self::FilterBank(err)
     }
 }
@@ -117,15 +117,15 @@ impl core::fmt::Display for CfarError {
 ///
 /// ```compile_fail
 /// use detect::CaCfarDetector;
-/// use dsp_core::FilterBankSoA;
+/// use dsp_core::FilterBankStage;
 /// use fixed::{I16F15, U32F16, U32F30};
 /// use ring_buf::CBuf2N;
 ///
 /// static COEFFS: [I16F15; 1] = [I16F15::from_bits(16384)];
 /// let mut sig = [I16F15::ZERO; 2];
 /// let mut hist = [U32F30::ZERO; 512];
-/// let bank = FilterBankSoA::<I16F15, 1, 1>::from_static(
-///     &COEFFS,
+/// let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 1, 1>::try_new(
+///     &COEFFS[..],
 ///     unsafe { CBuf2N::from_raw_parts(sig.as_mut_ptr(), 2).unwrap() },
 /// ).unwrap();
 /// let hbuf = unsafe { CBuf2N::from_raw_parts(hist.as_mut_ptr(), 512).unwrap() };
@@ -133,7 +133,7 @@ impl core::fmt::Display for CfarError {
 /// ```
 #[repr(C)]
 pub struct CaCfarDetector<const K: usize, const L: usize, const W: usize, const N: usize> {
-    bank: FilterBankSoA<I16F15, K, L>,
+    bank: FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>,
     history: CBuf2N<U32F30>,
     sum: SlidingSum<u64>,
     samples_seen: usize,
@@ -150,7 +150,7 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
     /// - во время создания: ёмкость `history >= W + N + 1`, `alpha <= 16.0`,
     ///   $\ell_1$-норма каждого фильтра $\le 1.0$.
     pub fn new(
-        bank: FilterBankSoA<I16F15, K, L>,
+        bank: FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>,
         mut history: CBuf2N<U32F30>,
         alpha: U32F16,
     ) -> Result<Self, CfarError> {
@@ -231,8 +231,15 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
         alpha: U32F16,
     ) -> Result<Self, CfarError> {
         let signal = unsafe { CBuf2N::from_elem(signal_ptr, signal_size, &I16F15::ZERO)? };
-        let bank =
-            unsafe { FilterBankSoA::<I16F15, K, L>::from_raw_parts(coeffs, coeffs_len, signal)? };
+        if coeffs.is_null() || !coeffs.is_aligned() {
+            return Err(CfarError::FilterBank(FilterError::InsufficientCoeffs));
+        }
+        let coeffs_slice: &'static [I16F15] =
+            unsafe { core::slice::from_raw_parts(coeffs, coeffs_len) };
+        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>::try_new(
+            coeffs_slice,
+            signal,
+        )?;
         let history = unsafe { CBuf2N::from_elem(history_ptr, history_size, &U32F30::ZERO)? };
         Self::new(bank, history, alpha)
     }
@@ -251,7 +258,7 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
 
     /// Ссылка на внутренний банк фильтров.
     #[inline]
-    pub const fn bank(&self) -> &FilterBankSoA<I16F15, K, L> {
+    pub const fn bank(&self) -> &FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L> {
         &self.bank
     }
 
@@ -261,9 +268,9 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
         &self.history
     }
 
-    /// Разбирает детектор на `(FilterBankSoA, CBuf2N<U32F30>)` без освобождения внешней памяти.
+    /// Разбирает детектор на `(FilterBankStage, CBuf2N<U32F30>)` без освобождения внешней памяти.
     #[inline]
-    pub fn into_parts(self) -> (FilterBankSoA<I16F15, K, L>, CBuf2N<U32F30>) {
+    pub fn into_parts(self) -> (FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>, CBuf2N<U32F30>) {
         (self.bank, self.history)
     }
 
@@ -357,8 +364,8 @@ mod tests {
         // Слишком маленький буфер истории (< W + N + 1 = 7)
         let mut sig_mem = [I16F15::ZERO; 4];
         let mut hist_small = [U32F30::ZERO; 4];
-        let bank = FilterBankSoA::<I16F15, 2, 2>::from_static(
-            &COEFFS_OK,
+        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 2, 2>::try_new(
+            &COEFFS_OK[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
@@ -370,8 +377,8 @@ mod tests {
 
         // alpha > 16.0
         let mut hist_ok = [U32F30::ZERO; 8];
-        let bank = FilterBankSoA::<I16F15, 2, 2>::from_static(
-            &COEFFS_OK,
+        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 2, 2>::try_new(
+            &COEFFS_OK[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
@@ -382,8 +389,8 @@ mod tests {
         );
 
         // l1-норма > 1.0
-        let bank = FilterBankSoA::<I16F15, 2, 2>::from_static(
-            &COEFFS_BAD_L1,
+        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 2, 2>::try_new(
+            &COEFFS_BAD_L1[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
@@ -405,8 +412,8 @@ mod tests {
         ];
         let mut sig_mem = [I16F15::ZERO; 4];
         let mut hist_mem = [U32F30::ZERO; 8];
-        let bank = FilterBankSoA::<I16F15, 3, 2>::from_static(
-            &COEFFS,
+        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 3, 2>::try_new(
+            &COEFFS[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();

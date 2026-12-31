@@ -10,7 +10,7 @@
 
 use detect::{CaCfarDetector, CfarDecision};
 use dsp_core::{
-    dot_i16_reverse_slices, max_reduce_op, FilterBankSoA, SlidingSum, MAX_REDUCE_IDENTITY,
+    dot_i16_reverse_slices, max_reduce_op, FilterBankStage, SlidingSum, MAX_REDUCE_IDENTITY,
 };
 use fixed::{Square, I16F15};
 use ring_buf::CBuf2N;
@@ -60,10 +60,10 @@ pub unsafe extern "C" fn probe_sliding_update(
 }
 
 /// # Safety
-/// `bank` должен быть ненулевым, выровненным и указывать на инициализированный `FilterBankSoA<I16F15, 4, 8>`.
+/// `bank` должен быть ненулевым, выровненным и указывать на инициализированный `FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, 4, 8>`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn probe_filter_bank_fold_i16f15(
-    bank: *mut FilterBankSoA<I16F15, 4, 8>,
+    bank: *mut FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, 4, 8>,
     sample_raw: i16,
 ) -> u32 {
     let bank = unsafe { &mut *bank };

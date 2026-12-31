@@ -3,8 +3,22 @@
 version = 4
 
 [[package]]
+name = "algebras"
+version = "0.1.0"
+dependencies = [
+ "verify-core",
+]
+
+[[package]]
+name = "basic-abstracts"
+version = "0.1.0"
+
+[[package]]
 name = "collections-traits"
 version = "0.1.0"
+dependencies = [
+ "verify-core",
+]
 
 [[package]]
 name = "convert_case"
@@ -25,8 +39,12 @@ dependencies = [
 name = "dsp-core"
 version = "0.1.0"
 dependencies = [
+ "algebras",
+ "basic-abstracts",
+ "collections-traits",
  "fixed",
  "ring-buf",
+ "verify-core",
 ]
 
 [[package]]
@@ -87,7 +105,9 @@ dependencies = [
 name = "ring-buf"
 version = "0.1.0"
 dependencies = [
+ "basic-abstracts",
  "collections-traits",
+ "verify-core",
  "vstd",
 ]
 
@@ -118,6 +138,22 @@ name = "unicode-ident"
 version = "1.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
+
+[[package]]
+name = "verify-core"
+version = "0.1.0"
+dependencies = [
+ "verify-macros",
+]
+
+[[package]]
+name = "verify-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
 
 [[package]]
 name = "verus_builtin"

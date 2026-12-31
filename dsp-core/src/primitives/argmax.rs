@@ -1,10 +1,9 @@
-use crate::operations::{dot_i16f15_reverse_slices, dot_wide_reverse_slices};
-use crate::pipeline::{SliceStage, Stage};
-use core::marker::PhantomData;
-use core::num::NonZeroUsize;
-use core::ptr::NonNull;
-use fixed::{FixedBits, GradedMul, Square, I16F15, U32F30};
-use ring_buf::CBuf2N;
+//! `ArgMax` и коммутативный моноид потоковой редукции максимума (`S-4`).
+
+use crate::pipeline::{PureStage, Stage};
+
+#[cfg(feature = "fixed")]
+use fixed::U32F30;
 
 // =============================================================================
 // ArgMax и моноид потоковой редукции максимума (S-4, §7.3)
@@ -13,18 +12,28 @@ use ring_buf::CBuf2N;
 /// Нейтральный элемент коммутативного моноида редукции максимума (`S-4`).
 ///
 /// Пара `(0, U32F30::ZERO)` нейтральным элементом не является и к использованию запрещена.
+#[cfg(feature = "fixed")]
 pub const MAX_REDUCE_IDENTITY: (usize, U32F30) = (usize::MAX, U32F30::ZERO);
 
-/// Операция коммутативного моноида редукции максимума по ключу `(energy, Reverse(idx))` (`S-4`).
+/// Универсальная операция коммутативного моноида редукции максимума по ключу `(val, Reverse(idx))`.
 ///
-/// При равенстве энергий побеждает наименьший индекс (строгое `>` по значению).
+/// При равенстве значений побеждает наименьший индекс (строгое `>` по значению).
 #[inline(always)]
-pub fn max_reduce_op(lhs: (usize, U32F30), rhs: (usize, U32F30)) -> (usize, U32F30) {
+pub fn max_reduce_op_generic<T: Ord>(lhs: (usize, T), rhs: (usize, T)) -> (usize, T) {
     if lhs.1 > rhs.1 || (lhs.1 == rhs.1 && lhs.0 < rhs.0) {
         lhs
     } else {
         rhs
     }
+}
+
+/// Операция коммутативного моноида редукции максимума по ключу `(energy, Reverse(idx))` (`S-4`).
+///
+/// При равенстве энергий побеждает наименьший индекс (строгое `>` по значению).
+#[cfg(feature = "fixed")]
+#[inline(always)]
+pub fn max_reduce_op(lhs: (usize, U32F30), rhs: (usize, U32F30)) -> (usize, U32F30) {
+    max_reduce_op_generic(lhs, rhs)
 }
 
 /// Поиск индекса максимума по срезу `values` (строгое `>`, при равенстве побеждает наименьший индекс).
@@ -74,13 +83,28 @@ impl<T: Copy + Ord + Default, const K: usize> Stage<[T; K]> for ArgMax {
     }
 }
 
+impl<T: Copy + Ord + Default, const K: usize> PureStage<[T; K]> for ArgMax {}
+
 #[cfg(test)]
 mod argmax_tests {
     use super::*;
-    use fixed::{FixedI32, I16F15};
 
     #[test]
+    fn test_argmax_tie_breaking_generic() {
+        let mut am = ArgMax;
+        assert_eq!(am.step([10_i32, 50, 20, 50]), (1, 50));
+        assert_eq!(am.step([0_i32; 4]), (0, 0));
+        assert_eq!(argmax_slice(&[5_i32, 9, 9, 3]), 1);
+        assert_eq!(argmax_slice::<i32>(&[]), 0);
+        assert_eq!(max_reduce_op_generic((3, 50_i32), (1, 50_i32)), (1, 50_i32));
+    }
+
+    #[cfg(feature = "fixed")]
+    #[test]
     fn test_energy_square_and_argmax_tie_breaking() {
+        use crate::primitives::sliding::Energy;
+        use fixed::I16F15;
+
         let mut e = Energy;
         assert_eq!(e.step(I16F15::from_bits(-3)), U32F30::from_bits(9));
         assert_eq!(

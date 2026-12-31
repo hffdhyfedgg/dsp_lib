@@ -6,7 +6,7 @@
 // !!!!
 
 use crate::cbuf2n::CBuf2N;
-use crate::traits::RingBuffer;
+use crate::traits::CircularBuffer;
 use vstd::arithmetic::power2::pow2;
 use vstd::map::Map;
 use vstd::prelude::*;

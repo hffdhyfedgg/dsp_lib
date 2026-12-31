@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use core::num::NonZeroUsize;
-use dsp_core::{CapVec, MovingAverage};
+use dsp_core::CapVec;
 use fixed::{FixedBitConversion, FixedI32, I16F15};
 use ring_buf::CBuf2N;
 
@@ -49,10 +49,10 @@ pub fn filter_stack(
 }
 
 // =============================================================================
-// 3. Скользящее среднее (через dsp_core::MovingAverage с NonZeroUsize, без `as` и `fixed/fixed`)
+// 3. Скользящее среднее (по окну `NonZeroUsize` через `i64`-аккумулятор)
 // =============================================================================
 
-/// Скользящее среднее по ненулевому окну `window_size` с использованием `MovingAverage`.
+/// Скользящее среднее по ненулевому окну `window_size`.
 pub fn moving_average_fixed_window(
     input: &mut CBuf2N<I16F15>,
     output: &mut CBuf2N<I16F15>,
@@ -60,7 +60,15 @@ pub fn moving_average_fixed_window(
     new_sample: I16F15,
 ) {
     input.push(new_sample);
-    let avg = input.moving_average(window_size);
+    let n = window_size.get().min(input.size());
+    let mut acc: i64 = 0;
+    let mut i = 0usize;
+    while i < n {
+        acc += i64::from(input[i as isize].to_bits());
+        i += 1;
+    }
+    let avg_bits = (acc / (n as i64)).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+    let avg = I16F15::from_bits(avg_bits);
     output.push(avg);
 }
 

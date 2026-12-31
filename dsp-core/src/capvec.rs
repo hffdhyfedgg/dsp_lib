@@ -805,3 +805,152 @@ mod tests {
         assert_eq!(drops.load(Ordering::Relaxed), 2);
     }
 }
+
+// ─────────────────────────────────────────────
+// Интеграция с `collections-traits`
+// ─────────────────────────────────────────────
+
+impl<T> collections_traits::Collection for CapVec<T> {
+    type Item = T;
+
+    #[inline]
+    fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
+    where
+        F: FnMut(B, &'a Self::Item) -> B,
+    {
+        self.as_slice().iter().fold(init, f)
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl<T> collections_traits::Sequence for CapVec<T> {
+    #[inline(always)]
+    fn get(&self, index: usize) -> Option<&Self::Item> {
+        CapVec::get(self, index)
+    }
+}
+
+impl<T> collections_traits::SequenceMut for CapVec<T> {
+    #[inline(always)]
+    fn get_mut(&mut self, index: usize) -> Option<&mut Self::Item> {
+        CapVec::get_mut(self, index)
+    }
+}
+
+impl<T> collections_traits::Bounded for CapVec<T> {
+    #[inline(always)]
+    fn limit(&self) -> usize {
+        self.cap
+    }
+}
+
+impl<T> collections_traits::TryPush for CapVec<T> {
+    #[inline]
+    fn try_push(&mut self, item: Self::Item) -> Result<(), Self::Item> {
+        if self.len >= self.cap {
+            return Err(item);
+        }
+        unsafe { self.push_unchecked(item) };
+        Ok(())
+    }
+}
+
+impl<T> collections_traits::Clear for CapVec<T> {
+    #[inline(always)]
+    fn clear(&mut self) {
+        CapVec::clear(self);
+    }
+}
+
+#[cfg(test)]
+mod collections_traits_tests {
+    use super::*;
+    use collections_traits::laws::{BoundedLaws, CollectionLaws, SequenceLaws};
+    use collections_traits::{Bounded, Clear, Collection, Sequence, SequenceMut, TryPush};
+    use verify_core::{CheckConfig, Sample};
+
+    #[derive(Debug)]
+    struct OwnedCapVec4 {
+        _storage: std::boxed::Box<[i32; 4]>,
+        vec: CapVec<i32>,
+    }
+
+    impl Sample for OwnedCapVec4 {
+        fn sample(count: usize) -> std::vec::Vec<Self> {
+            let seeds = [
+                ([0, 0, 0, 0], 0usize),
+                ([10, 20, 30, 40], 3),
+                ([1, 2, 1, 3], 4),
+                ([-5, 7, -5, 0], 2),
+            ];
+            seeds
+                .into_iter()
+                .take(count)
+                .map(|(arr, len)| {
+                    let mut storage = std::boxed::Box::new(arr);
+                    let ptr = storage.as_mut_ptr();
+                    let vec = unsafe { CapVec::from_raw_parts(ptr, len, 4) };
+                    Self {
+                        _storage: storage,
+                        vec,
+                    }
+                })
+                .collect()
+        }
+    }
+
+    impl Collection for OwnedCapVec4 {
+        type Item = i32;
+        fn fold<'a, B, F>(&'a self, init: B, f: F) -> B
+        where
+            F: FnMut(B, &'a i32) -> B,
+        {
+            self.vec.fold(init, f)
+        }
+        fn len(&self) -> usize {
+            Collection::len(&self.vec)
+        }
+    }
+    impl Sequence for OwnedCapVec4 {
+        fn get(&self, index: usize) -> Option<&i32> {
+            Sequence::get(&self.vec, index)
+        }
+    }
+    impl Bounded for OwnedCapVec4 {
+        fn limit(&self) -> usize {
+            Bounded::limit(&self.vec)
+        }
+    }
+
+    #[test]
+    fn t30_capvec_satisfies_collections_traits_laws() {
+        let cfg = CheckConfig::default();
+        let samples = OwnedCapVec4::sample(4);
+        assert!(<OwnedCapVec4 as CollectionLaws>::verify(&cfg, &samples).is_ok());
+        assert!(<OwnedCapVec4 as SequenceLaws>::verify(&cfg, &samples).is_ok());
+        assert!(<OwnedCapVec4 as BoundedLaws>::verify(&cfg, &samples).is_ok());
+
+        let mut b3 = [0_i32; 2];
+        let mut v = unsafe { CapVec::from_raw_parts(b3.as_mut_ptr(), 0, 2) };
+        assert_eq!(<CapVec<i32> as Bounded>::limit(&v), 2);
+        assert_eq!(<CapVec<i32> as TryPush>::try_push(&mut v, 7), Ok(()));
+        assert_eq!(<CapVec<i32> as TryPush>::try_push(&mut v, 9), Ok(()));
+        assert_eq!(<CapVec<i32> as TryPush>::try_push(&mut v, 11), Err(11));
+        assert_eq!(<CapVec<i32> as Sequence>::get(&v, 1), Some(&9));
+        if let Some(slot) = <CapVec<i32> as SequenceMut>::get_mut(&mut v, 0) {
+            *slot = 77;
+        }
+        assert_eq!(<CapVec<i32> as Sequence>::get(&v, 0), Some(&77));
+        <CapVec<i32> as Clear>::clear(&mut v);
+        assert_eq!(<CapVec<i32> as Collection>::len(&v), 0);
+    }
+}

@@ -2,7 +2,7 @@
 //! и самопроверка `argmax(a) == argmin(-a)` (`T-05`, `T-06`, `S-6`).
 
 use detect::{CaCfarDetector, CfarDecision, CFAR_FLAG_ALARM, CFAR_FLAG_WARMING_UP};
-use dsp_core::FilterBankSoA;
+use dsp_core::FilterBankStage;
 use fixed::{I16F15, U32F16, U32F30};
 use ring_buf::CBuf2N;
 
@@ -228,8 +228,8 @@ fn cfar_bit_exact_against_int_oracle_on_all_generators() {
     for (seq_id, seq) in sequences.iter().enumerate() {
         let mut sig_mem = [I16F15::ZERO; 8];
         let mut hist_mem = [U32F30::ZERO; 16];
-        let bank = FilterBankSoA::<I16F15, 3, 5>::from_static(
-            &COEFFS,
+        let bank = FilterBankStage::<I16F15, &[I16F15], CBuf2N<I16F15>, 3, 5>::try_new(
+            &COEFFS[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 8).unwrap() },
         )
         .unwrap();
@@ -251,8 +251,8 @@ fn cfar_formula_validated_against_f64_oracle_with_tolerance() {
     static COEFFS: [I16F15; 2] = [I16F15::from_bits(16384), I16F15::ZERO];
     let mut sig_mem = [I16F15::ZERO; 4];
     let mut hist_mem = [U32F30::ZERO; 16];
-    let bank = FilterBankSoA::<I16F15, 1, 2>::from_static(
-        &COEFFS,
+    let bank = FilterBankStage::<I16F15, &[I16F15], CBuf2N<I16F15>, 1, 2>::try_new(
+        &COEFFS[..],
         unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
     )
     .unwrap();

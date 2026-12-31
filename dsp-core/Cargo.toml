@@ -5,9 +5,19 @@ edition = "2024"
 description = "Universal no_std DSP primitives, algebraic operations, and static pipelines."
 
 [dependencies]
-fixed = { path = "../fixed", version = ">=0.1" }
+basic-abstracts = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/basic-abstracts", default-features = false }
+algebras = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/algebras", default-features = false }
+collections-traits = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/collections-traits", default-features = false }
 ring-buf = { path = "../ring-buf", version = ">=0.1" }
+fixed = { path = "../fixed", version = ">=0.1", optional = true }
+verify-core = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/verify-core", optional = true }
+
+[dev-dependencies]
+verify-core = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/verify-core" }
+collections-traits = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/collections-traits", features = ["verify"] }
 
 [features]
-default = []
+default = ["fixed"]
+fixed = ["dep:fixed"]
 error-text = ["ring-buf/error-text"]
+verify = ["dep:verify-core", "collections-traits/verify", "algebras/verify"]

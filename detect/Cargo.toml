@@ -5,6 +5,7 @@ edition = "2024"
 description = "Application-level signal processing examples and CA-CFAR detector validation over dsp-core."
 
 [dependencies]
+algebras = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/algebras", default-features = false }
 fixed = { path = "../fixed", version = ">=0.1" }
 ring-buf = { path = "../ring-buf", version = ">=0.1" }
 dsp-core = { path = "../dsp-core", version = ">=0.1" }

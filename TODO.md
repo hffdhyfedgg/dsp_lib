@@ -7,18 +7,26 @@
 
 Отложенные возможности (включая возврат к формальной верификации на Verus и симметричное опорное окно CA-CFAR) зафиксированы в закрытом списке `spec/GOALS.md` 2.4 (`G-05`).
 
-HUMAN:
----
-### Запланировано на Эпоху 3.1 (рефакторинг `fixed`)
-1. Что-то придумать с возвратом нуля при делении на ноль (семантика лугов `MeadowDiv` / `CheckedApproxOp`). Провести анализ и зафиксировать разделение тотального лугового деления и проверяемого деления.
-   > при d = x = 0 будет r = 0, и F::ONE / r по контракту даст ZERO (не панику) — расходящаяся точка молча обнуляется, это надо проверять явно, если физика требует иного;
-2. Сделать оптимальную реализацию итерацией Ньютона в `fixed`.
-   > root(n ≥ 3) на 64-битном хранении — это 64 итерации побитового построения с 256-битным возведением в степень; для хостового теста нормально, на Cortex-M это десятки тысяч тактов — в прошивке такое лучше заменять таблицей или итерацией Ньютона в 32 битах.
-3. Реализовать нормальный `Display` для типов с фиксированной точкой. Эта реализация должна присутствовать только при компиляции под ПК и только в дебаге. В релизной сборке по умолчанию отключена. Сделать фичу, чтобы при необходимости можно было включить.
+### Выполнено в Эпохе 4 (`detect`, `probe`, примеры конвейеров, `verify_invariants.py`)
+- `detect/src/cfar.rs`: `CaCfarDetector<C, B, H, K, L, W, N>` отвязан от `CBuf2N` и `&'static [I16F15]`, `#[repr(C)]` снят (уточнение `A-13`); сохранены `#[repr(C)] CfarDecision` (8 байт, смещения `0/4/6`) и инварианты `C-01`–`C-04`.
+- `detect/src/cfar_ffi.rs`: отдельная плоская C-ABI-обёртка `#[repr(C)] CfarDetectorC<K, L, W, N>` поверх `NonNull` и `CBuf2N` без освобождения памяти (`no_alloc`).
+- `detect/tests/oracle_cfar.rs`: побитовая сверка как обобщённого `CaCfarDetector`, так и `CfarDetectorC` с точным целочисленным и `f64` оракулами.
+- `probe/src/lib.rs`: переведён на `CfarDetectorC`, добавлены экспорты `probe_fixed_sqrt_fast`, `probe_fixed_log2`, `probe_fixed_exp2`.
+- `detect/src/examples/pipelines.rs`: 4 эталонных конвейера поверх `dsp-core`, `fixed` и `algebras` (`Delay1 -> SignalGain -> ApproxEnergy -> ConstThreshold`, `FilterBankStage::fold_outputs_i16f15`, `approx_log10` в дБ, `LagSignal` + `Window`).
+- `scripts/verify_invariants.py`: обновлён под актуальную раскладку файлов (`dsp-core/src/primitives/`, `detect/src/cfar_ffi.rs`, `CfarDetectorC`, без `FilterBankSoA`).
+
+### Выполнено в Эпохе 3.1 (рефакторинг `fixed` + заготовка `fixed-conformance`)
+- Разделение тотального лугового деления (`x / 0 = 0`) и проверяемых операций (`checked_{add,sub,mul,div}`, `FixedError`).
+- Интеграция всех `Fixed{I,U}{8,16,32,64}<FRAC>` с `algebras` (`ApproxScalar`, `ApproxOp`, `ApproxUnaryOp`, `CheckedApproxOp`, `lsb_delta(FRAC)`).
+- Бэкенды `backend/{basic,arm_v7em}.rs` (0 ULP x86 ↔ ARMv7E-M) и необобщённые ядра `sqrt_fast`, `root_fast`, `log2`, `ln`, `log10`, `exp2`, `exp`, `powi`, `powf` без `i128` на 8/16/32-битных путях.
+- Стековый `core::fmt::Display` (debug на хосте или фича `display`).
+- Заготовка `#![no_std]` крейта `fixed-conformance` (`TestReporter`, `TestSummary`, `Fnv1a32`, `run_all`).
 
 ### Выполнено в Эпохе 3
-4. ~~Никакая структура в `dsp-core`, задающая способ обработки сигнала, не должна быть привязана к конкретному виду хранилища.~~ Выполнено:
-   - `Ring` / `RingBuf` / `RingBuffer` переименованы в `Circular` / `CircularBuf` / `CircularBuffer` (и `Pow2CircularBuffer`) в `basic_abstracts_proj` и `ring-buf` во избежание коллизии с алгебраическим `algebras::Ring`;
-   - реализован слой сигналов и индексных структур по Главам 1–3 `DSP_structs_denot` (`dsp-core/src/signal.rs`);
-   - `Delay1<T>` (без коллекции), `DelayFull<B>`, `DelayLine<B>` и `CircularSlidingSum<Acc, B>` отвязаны до `collections_traits::{Circular, Overwrite}`;
-   - удалены устаревшие `FilterBankSoA`, `FilterCoeffs` и привязанные к контейнерам `operations/*_impls.rs` / `operations/traits.rs`; `FirStage` и `FilterBankStage` (и детектор `CaCfarDetector` поверх них) работают поверх `CircularBuffer` и `algebras`, а зависимость `dsp-core` от `fixed` выведена за опциональную default-фичу `fixed`.
+- `Ring` / `RingBuf` / `RingBuffer` переименованы в `Circular` / `CircularBuf` / `CircularBuffer`.
+- Реализован слой сигналов и индексных структур по Главам 1–3 `DSP_structs_denot` (`dsp-core/src/signal.rs`).
+- Примитивы `dsp-core` отвязаны от конкретных хранилищ до `collections_traits::{Circular, Overwrite}` и `CircularBuffer`.
+
+### Следующие эпохи
+- **Эпоха 5**: полный набор векторов `fixed-conformance` и раннер под QEMU (`cortex-m-rt` + `semihosting`).
+- **Эпоха 6**: HIL-раннер `fixed-conformance` на реальном STM32 и финальный протокол приёмки `workflow/acceptance.md`.

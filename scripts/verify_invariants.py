@@ -337,7 +337,8 @@ def check_rust_invariants() -> tuple[list[str], list[str], list[str]]:
 
     # N-05: запрет i128 в горячих файлах (вне #[cfg(test)])
     hot_i128_files = (
-        [ROOT / "fixed/src/mac.rs", ROOT / "dsp-core/src/primitives.rs", ROOT / "detect/src/cfar.rs"]
+        [ROOT / "fixed/src/mac.rs", ROOT / "detect/src/cfar.rs", ROOT / "detect/src/cfar_ffi.rs"]
+        + list((ROOT / "dsp-core/src/primitives").rglob("*.rs"))
         + list((ROOT / "dsp-core/src/operations").rglob("*.rs"))
     )
     for path in hot_i128_files:
@@ -345,20 +346,20 @@ def check_rust_invariants() -> tuple[list[str], list[str], list[str]]:
         if "i128" in hot or "u128" in hot:
             errors.append(f"{path.relative_to(ROOT)}: 128-bit arithmetic in hot file (N-05)")
 
-    # C-04: запрет локальных массивов размера K в detect/src/cfar.rs (вне #[cfg(test)])
-    cfar_hot = strip_cfg_test_tail(
-        strip_rust_comments_and_strings((ROOT / "detect/src/cfar.rs").read_text(encoding="utf-8"))
-    )
-    if re.search(r"\[[^;\]]+;\s*K\s*\]", cfar_hot):
-        errors.append("detect/src/cfar.rs: local array of size K forbidden (C-04)")
+    # C-04: запрет локальных массивов размера K в detect/src/cfar.rs и cfar_ffi.rs (вне #[cfg(test)])
+    for cfar_file in (ROOT / "detect/src/cfar.rs", ROOT / "detect/src/cfar_ffi.rs"):
+        cfar_hot = strip_cfg_test_tail(
+            strip_rust_comments_and_strings(cfar_file.read_text(encoding="utf-8"))
+        )
+        if re.search(r"\[[^;\]]+;\s*K\s*\]", cfar_hot):
+            errors.append(f"{cfar_file.relative_to(ROOT)}: local array of size K forbidden (C-04)")
 
-    # A-13: #[repr(C)] и запрещённые типы в полях C-ABI структур
+    # A-13: #[repr(C)] только на плоских C-ABI структурах (без обобщённых стадий ЦОС)
     for path, struct_name in [
         (ROOT / "ring-buf/src/cbuf2n.rs", "CBuf2N"),
         (ROOT / "dsp-core/src/capvec.rs", "CapVec"),
-        (ROOT / "dsp-core/src/primitives.rs", "FilterBankSoA"),
         (ROOT / "detect/src/cfar.rs", "CfarDecision"),
-        (ROOT / "detect/src/cfar.rs", "CaCfarDetector"),
+        (ROOT / "detect/src/cfar_ffi.rs", "CfarDetectorC"),
     ]:
         raw = path.read_text(encoding="utf-8")
         cleaned = strip_rust_comments_and_strings(raw)

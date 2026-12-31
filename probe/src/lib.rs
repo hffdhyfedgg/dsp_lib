@@ -1,18 +1,17 @@
 //! Измерительный `no_std` staticlib-крейт (`T-04`, `A-16`) для снятия дизассемблера
 //! и размеров секций `.text`/`.rodata` на целях `thumbv7em-none-eabi` и `thumbv7em-none-eabihf`.
 //!
-//! Финальный набор экспортируемых символов (`probe_ring_push`, `probe_ring_get`,
-//! `probe_dot_i16_reverse`, `probe_sliding_update`, `probe_filter_bank_fold_i16f15`,
-//! `probe_cfar_step`). Все обёртки принимают указатели на уже созданное состояние
-//! и не содержат паник, `unwrap`, `assert` и форматирования.
+//! Экспортирует плоские C-ABI-обёртки для кольцевых буферов, MAC-ядра, скользящей суммы,
+//! банка фильтров, [`CfarDetectorC`] и элементарных функций `fixed` (`sqrt_fast`, `log2`, `exp2`).
+//! Все обёртки без паник, `unwrap`, `assert` и форматирования.
 
 #![no_std]
 
-use detect::{CaCfarDetector, CfarDecision};
+use detect::{CfarDecision, CfarDetectorC};
 use dsp_core::{
     dot_i16_reverse_slices, max_reduce_op, FilterBankStage, SlidingSum, MAX_REDUCE_IDENTITY,
 };
-use fixed::{Square, I16F15};
+use fixed::{Square, I16F15, I32F16};
 use ring_buf::CBuf2N;
 
 /// # Safety
@@ -75,14 +74,29 @@ pub unsafe extern "C" fn probe_filter_bank_fold_i16f15(
 }
 
 /// # Safety
-/// `det` должен быть ненулевым, выровненным и указывать на инициализированный `CaCfarDetector<4, 8, 2, 8>`.
+/// `det` должен быть ненулевым, выровненным и указывать на инициализированный `CfarDetectorC<4, 8, 2, 8>`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn probe_cfar_step(
-    det: *mut CaCfarDetector<4, 8, 2, 8>,
+    det: *mut CfarDetectorC<4, 8, 2, 8>,
     sample_raw: i16,
 ) -> CfarDecision {
     let det = unsafe { &mut *det };
     det.step_sample(I16F15::from_bits(sample_raw))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_fixed_sqrt_fast(x_raw: i32) -> i32 {
+    I32F16::from_bits(x_raw).sqrt_fast().to_bits()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_fixed_log2(x_raw: i32) -> i32 {
+    I32F16::from_bits(x_raw).log2().to_bits()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_fixed_exp2(x_raw: i32) -> i32 {
+    I32F16::from_bits(x_raw).exp2().to_bits()
 }
 
 #[cfg(not(test))]

@@ -1,7 +1,10 @@
 //! Независимый двухуровневый оракул CA-CFAR, детерминированный генератор входов
 //! и самопроверка `argmax(a) == argmin(-a)` (`T-05`, `T-06`, `S-6`).
+//!
+//! Проверяет побитовую эквивалентность как обобщённого [`CaCfarDetector`],
+//! так и плоской C-ABI-обёртки [`CfarDetectorC`].
 
-use detect::{CaCfarDetector, CfarDecision, CFAR_FLAG_ALARM, CFAR_FLAG_WARMING_UP};
+use detect::{CaCfarDetector, CfarDecision, CfarDetectorC, CFAR_FLAG_ALARM, CFAR_FLAG_WARMING_UP};
 use dsp_core::FilterBankStage;
 use fixed::{I16F15, U32F16, U32F30};
 use ring_buf::CBuf2N;
@@ -81,11 +84,9 @@ impl ExactIntOracle {
     }
 
     fn step(&mut self, sample: i16) -> CfarDecision {
-        // Сдвигаем историю сигнала: индекс 0 — самый свежий
         self.signal_hist.insert(0, sample);
         self.signal_hist.truncate(self.l);
 
-        // Вычисляем все K каналов в i128 со сдвигом >> 15 к -infinity и насыщением в i16
         let mut best_idx: usize = usize::MAX;
         let mut best_e2: u32 = 0;
 
@@ -96,7 +97,7 @@ impl ExactIntOracle {
                 let x = self.signal_hist[tap] as i128;
                 acc += h * x;
             }
-            let shifted = acc >> 15; // арифметический сдвиг к -infinity
+            let shifted = acc >> 15;
             let y_i16 = shifted.clamp(i16::MIN as i128, i16::MAX as i128) as i16;
             let e2 = ((y_i16 as i32) * (y_i16 as i32)) as u32;
             if e2 > best_e2 || (e2 == best_e2 && ch < best_idx) {
@@ -105,11 +106,9 @@ impl ExactIntOracle {
             }
         }
 
-        // История энергий: индекс 0 — lag 0
         self.energy_hist.insert(0, best_e2);
         self.energy_hist.truncate(self.w + self.n + 1);
 
-        // Прямая сумма опорного окна на лагах W..W+N-1 (ровно N слагаемых, S-16)
         let s_i: u128 = (self.w..self.w + self.n)
             .map(|lag| self.energy_hist[lag] as u128)
             .sum();
@@ -151,10 +150,6 @@ fn f64_cfar_formula(energies: &[f64], i: usize, w: usize, n: usize, alpha: f64) 
     (alarm, energies[i], threshold)
 }
 
-// =============================================================================
-// Самопроверка оракула: argmax(a) == argmin(-a) (T-06)
-// =============================================================================
-
 fn oracle_argmax(a: &[i64]) -> usize {
     let mut best_i = 0;
     let mut best_v = a[0];
@@ -183,11 +178,9 @@ fn oracle_argmin(a: &[i64]) -> usize {
 fn oracle_self_check_argmax_equals_argmin_negated_t06() {
     let mut rng = Xorshift32::new(0x1234_5678);
     for _ in 0..200 {
-        // Генерируем векторы со строго уникальными элементами (включая отрицательные — дефект C в references/utils.c!)
         let mut v: Vec<i64> = (0..16)
             .map(|idx| ((rng.next_i16() as i64) * 16) + (idx as i64))
             .collect();
-        // Принудительно тестируем и полностью отрицательные векторы (с сохранением уникальности)
         if rng.next_u32() & 1 == 0 {
             for (idx, x) in v.iter_mut().enumerate() {
                 *x = -(x.abs() * 16 + (idx as i64)) - 1;
@@ -206,14 +199,25 @@ fn oracle_self_check_argmax_equals_argmin_negated_t06() {
 
 #[test]
 fn cfar_bit_exact_against_int_oracle_on_all_generators() {
-    // K = 3, L = 5, W = 3, N = 6; l1-норма каждого фильтра <= 1.0 (sum |raw| <= 32768)
-    static COEFFS: [I16F15; 15] = [
+    let coeffs: [I16F15; 15] = [
         // k = 0: импульс 0.5
-        I16F15::from_bits(16384), I16F15::ZERO, I16F15::ZERO, I16F15::ZERO, I16F15::ZERO,
+        I16F15::from_bits(16384),
+        I16F15::ZERO,
+        I16F15::ZERO,
+        I16F15::ZERO,
+        I16F15::ZERO,
         // k = 1: несимметричный ФНЧ (sum |raw| = 24576 <= 32768)
-        I16F15::from_bits(8192), I16F15::from_bits(6144), I16F15::from_bits(4096), I16F15::from_bits(4096), I16F15::from_bits(2048),
+        I16F15::from_bits(8192),
+        I16F15::from_bits(6144),
+        I16F15::from_bits(4096),
+        I16F15::from_bits(4096),
+        I16F15::from_bits(2048),
         // k = 2: знакопеременный фильтр (sum |raw| = 28672 <= 32768)
-        I16F15::from_bits(8192), I16F15::from_bits(-8192), I16F15::from_bits(6144), I16F15::from_bits(-4096), I16F15::from_bits(2048),
+        I16F15::from_bits(8192),
+        I16F15::from_bits(-8192),
+        I16F15::from_bits(6144),
+        I16F15::from_bits(-4096),
+        I16F15::from_bits(2048),
     ];
 
     let alpha = U32F16::from_bits((3_u32 << 16) + (1 << 15)); // alpha = 3.5
@@ -228,37 +232,62 @@ fn cfar_bit_exact_against_int_oracle_on_all_generators() {
     for (seq_id, seq) in sequences.iter().enumerate() {
         let mut sig_mem = [I16F15::ZERO; 8];
         let mut hist_mem = [U32F30::ZERO; 16];
+        let mut sig_mem_c = [I16F15::ZERO; 8];
+        let mut hist_mem_c = [U32F30::ZERO; 16];
+
         let bank = FilterBankStage::<I16F15, &[I16F15], CBuf2N<I16F15>, 3, 5>::try_new(
-            &COEFFS[..],
+            &coeffs[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 8).unwrap() },
         )
         .unwrap();
         let hist = unsafe { CBuf2N::from_raw_parts(hist_mem.as_mut_ptr(), 16).unwrap() };
-        let mut det = CaCfarDetector::<3, 5, 3, 6>::new(bank, hist, alpha).unwrap();
-        let mut oracle = ExactIntOracle::new(3, 5, 3, 6, &COEFFS, alpha);
+        let mut det =
+            CaCfarDetector::<&[I16F15], CBuf2N<I16F15>, CBuf2N<U32F30>, 3, 5, 3, 6>::new(
+                bank, hist, alpha,
+            )
+            .unwrap();
+        let mut det_c = unsafe {
+            CfarDetectorC::<3, 5, 3, 6>::from_raw_parts(
+                coeffs.as_ptr(),
+                coeffs.len(),
+                sig_mem_c.as_mut_ptr(),
+                sig_mem_c.len(),
+                hist_mem_c.as_mut_ptr(),
+                hist_mem_c.len(),
+                alpha,
+            )
+            .unwrap()
+        };
+        let mut oracle = ExactIntOracle::new(3, 5, 3, 6, &coeffs, alpha);
 
         for (t, &raw) in seq.iter().enumerate() {
-            let got = det.step_sample(I16F15::from_bits(raw));
+            let sample = I16F15::from_bits(raw);
+            let got = det.step_sample(sample);
+            let got_c = det_c.step_sample(sample);
             let expected = oracle.step(raw);
-            assert_eq!(got, expected, "bit-exact mismatch in seq {} at step {}", seq_id, t);
+            assert_eq!(got, expected, "generic mismatch in seq {} at step {}", seq_id, t);
+            assert_eq!(got_c, expected, "C-ABI mismatch in seq {} at step {}", seq_id, t);
         }
     }
 }
 
 #[test]
 fn cfar_formula_validated_against_f64_oracle_with_tolerance() {
-    // Простой 1-канальный детектор (h = [0.5, 0]) на фоне + мощный импульс -> проверка формулы f64
-    static COEFFS: [I16F15; 2] = [I16F15::from_bits(16384), I16F15::ZERO];
+    let coeffs: [I16F15; 2] = [I16F15::from_bits(16384), I16F15::ZERO];
     let mut sig_mem = [I16F15::ZERO; 4];
     let mut hist_mem = [U32F30::ZERO; 16];
     let bank = FilterBankStage::<I16F15, &[I16F15], CBuf2N<I16F15>, 1, 2>::try_new(
-        &COEFFS[..],
+        &coeffs[..],
         unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
     )
     .unwrap();
     let hist = unsafe { CBuf2N::from_raw_parts(hist_mem.as_mut_ptr(), 16).unwrap() };
-    let alpha = U32F16::from_int(4); // alpha = 4.0
-    let mut det = CaCfarDetector::<1, 2, 2, 4>::new(bank, hist, alpha).unwrap();
+    let alpha = U32F16::from_int(4);
+    let mut det =
+        CaCfarDetector::<&[I16F15], CBuf2N<I16F15>, CBuf2N<U32F30>, 1, 2, 2, 4>::new(
+            bank, hist, alpha,
+        )
+        .unwrap();
 
     let seq = gen_impulse(32, 15, 24000, 1000);
     let mut energies_f64 = Vec::with_capacity(seq.len());

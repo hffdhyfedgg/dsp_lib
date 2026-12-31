@@ -1,12 +1,14 @@
 //! Прикладной CA-CFAR детектор поверх универсальных примитивов `dsp-core` (`C-01`–`C-04`).
 //!
-//! Вся логика прогрева (`W + N` отсчётов) и порогового сравнения без деления
-//! изолирована здесь, в крейте `detect`. Ядро `dsp-core` полностью агностично к CFAR.
+//! Обобщённый [`CaCfarDetector`] не привязан к конкретному хранилищу и **не** помечается
+//! `#[repr(C)]` (уточнение `A-13`): он принимает любые хранилища коэффициентов `C: AsRef<[I16F15]>`
+//! и кольцевых буферов `B: CircularBuffer<Item = I16F15>`, `H: CircularBuffer<Item = U32F30>`.
+//! Плоская C-ABI-обёртка вынесена в отдельный модуль [`crate::cfar_ffi`].
 //!
 //! # Архитектура (`A-03`, `C-03`, `C-04`)
-//! - `FilterBankStage<I16F15, C, CBuf2N<I16F15>, K, L>` с потоковым обходом `fold_outputs_i16f15` (стек $O(1)$ по `K`).
+//! - `FilterBankStage<I16F15, C, B, K, L>` с потоковым обходом `fold_outputs_i16f15` (стек $O(1)$ по `K`).
 //! - Энергия через `Square` (`I16F15 -> U32F30`, без сдвига, `N-07`).
-//! - Единая история энергий `CBuf2N<U32F30>` (одна голова записи, ёмкость `>= W + N + 1`).
+//! - Единая история энергий `H` (одна голова записи, ёмкость `>= W + N + 1`).
 //! - Скользящая сумма `SlidingSum<u64>` с переносящей арифметикой (`A-09`, `A-12`).
 //! - Сравнение в `u64` без деления и без 128-битной арифметики (`N-05`):
 //!   `((e^2 * N) << 16) >= alpha * S_i` (запас 6 бит).
@@ -17,7 +19,7 @@ use dsp_core::{
     max_reduce_op, FilterBankStage, FilterError, SlidingSum, Stage, MAX_REDUCE_IDENTITY,
 };
 use fixed::{FixedBits, GradedMul, Square, I16F15, U32F16, U32F30, U64F30};
-use ring_buf::{CBuf2N, CBufError};
+use ring_buf::{CBufError, CircularBuffer};
 
 /// Бит 0 поля `CfarDecision::flags`: срабатывание тревоги.
 pub const CFAR_FLAG_ALARM: u16 = 1 << 0;
@@ -66,7 +68,7 @@ impl CfarDecision {
     }
 }
 
-/// Ошибки холодного конструирования `CaCfarDetector`.
+/// Ошибки холодного конструирования `CaCfarDetector` и C-ABI-обёртки `CfarDetectorC`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CfarError {
@@ -111,7 +113,43 @@ impl core::fmt::Display for CfarError {
     }
 }
 
-/// Одноканальный CA-CFAR детектор с плоскими C-ABI полями без времён жизни (`A-03`, `A-13`, `C-01`–`C-04`).
+/// Холодная проверка параметров и $\ell_1$-нормы коэффициентов банка (`l1 <= 1.0`, `alpha <= 16.0`).
+#[inline]
+pub(crate) fn validate_cfar_params<const K: usize, const L: usize>(
+    coeffs: &[I16F15],
+    history_len: usize,
+    w: usize,
+    n: usize,
+    alpha: U32F16,
+) -> Result<(), CfarError> {
+    if history_len < w + n + 1 {
+        return Err(CfarError::HistoryTooSmall);
+    }
+    if alpha.to_bits() > MAX_ALPHA_RAW {
+        return Err(CfarError::AlphaOutOfBudget);
+    }
+    if coeffs.len() < K * L {
+        return Err(CfarError::FilterBank(FilterError::InsufficientCoeffs));
+    }
+    let mut f = 0usize;
+    while f < K {
+        let start = f * L;
+        let mut l1_raw: u32 = 0;
+        for &c in &coeffs[start..start + L] {
+            l1_raw = l1_raw.saturating_add(i32::from(c.to_bits()).unsigned_abs());
+        }
+        if l1_raw > MAX_FILTER_L1_RAW {
+            return Err(CfarError::FilterL1NormExceeded);
+        }
+        f += 1;
+    }
+    Ok(())
+}
+
+/// Обобщённый одноканальный CA-CFAR детектор поверх примитивов `dsp-core` (`A-03`, `C-01`–`C-04`).
+///
+/// Не привязан к конкретному хранилищу и не помечается `#[repr(C)]` (уточнение `A-13`).
+/// Для передачи через границу C используйте [`crate::CfarDetectorC`].
 ///
 /// Проверка двусторонних пределов на этапе компиляции (`N-02`, `S-5`):
 ///
@@ -121,26 +159,36 @@ impl core::fmt::Display for CfarError {
 /// use fixed::{I16F15, U32F16, U32F30};
 /// use ring_buf::CBuf2N;
 ///
-/// static COEFFS: [I16F15; 1] = [I16F15::from_bits(16384)];
+/// let coeffs = [I16F15::from_bits(16384); 1];
 /// let mut sig = [I16F15::ZERO; 2];
 /// let mut hist = [U32F30::ZERO; 512];
-/// let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 1, 1>::try_new(
-///     &COEFFS[..],
+/// let bank = FilterBankStage::<I16F15, [I16F15; 1], CBuf2N<I16F15>, 1, 1>::try_new(
+///     coeffs,
 ///     unsafe { CBuf2N::from_raw_parts(sig.as_mut_ptr(), 2).unwrap() },
 /// ).unwrap();
 /// let hbuf = unsafe { CBuf2N::from_raw_parts(hist.as_mut_ptr(), 512).unwrap() };
-/// let _bad = CaCfarDetector::<1, 1, 1, 257>::new(bank, hbuf, U32F16::from_int(2));
+/// let _bad = CaCfarDetector::<[I16F15; 1], CBuf2N<I16F15>, CBuf2N<U32F30>, 1, 1, 1, 257>::new(
+///     bank,
+///     hbuf,
+///     U32F16::from_int(2),
+/// );
 /// ```
-#[repr(C)]
-pub struct CaCfarDetector<const K: usize, const L: usize, const W: usize, const N: usize> {
-    bank: FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>,
-    history: CBuf2N<U32F30>,
+pub struct CaCfarDetector<C, B, H, const K: usize, const L: usize, const W: usize, const N: usize>
+{
+    bank: FilterBankStage<I16F15, C, B, K, L>,
+    history: H,
     sum: SlidingSum<u64>,
     samples_seen: usize,
     alpha: U32F16,
 }
 
-impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetector<K, L, W, N> {
+impl<C, B, H, const K: usize, const L: usize, const W: usize, const N: usize>
+    CaCfarDetector<C, B, H, K, L, W, N>
+where
+    C: AsRef<[I16F15]>,
+    B: CircularBuffer<Item = I16F15>,
+    H: CircularBuffer<Item = U32F30>,
+{
     /// Создаёт CA-CFAR детектор (холодный путь с полной проверкой контрактов).
     ///
     /// Проверяет:
@@ -150,8 +198,8 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
     /// - во время создания: ёмкость `history >= W + N + 1`, `alpha <= 16.0`,
     ///   $\ell_1$-норма каждого фильтра $\le 1.0$.
     pub fn new(
-        bank: FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>,
-        mut history: CBuf2N<U32F30>,
+        bank: FilterBankStage<I16F15, C, B, K, L>,
+        mut history: H,
         alpha: U32F16,
     ) -> Result<Self, CfarError> {
         const {
@@ -168,29 +216,13 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
         }
 
         let n_nz: NonZeroUsize = const { NonZeroUsize::new(N).unwrap() };
-
-        if history.size() < W + N + 1 {
-            return Err(CfarError::HistoryTooSmall);
-        }
-        if alpha.to_bits() > MAX_ALPHA_RAW {
-            return Err(CfarError::AlphaOutOfBudget);
-        }
-
-        // Проверка l1-нормы каждого фильтра: сумма |h_raw| <= 2^15 (l1 <= 1.0).
-        let mut f = 0usize;
-        while f < K {
-            let mut l1_raw: u32 = 0;
-            for &c in bank.filter_coeffs(f) {
-                l1_raw = l1_raw.saturating_add(i32::from(c.to_bits()).unsigned_abs());
-            }
-            if l1_raw > MAX_FILTER_L1_RAW {
-                return Err(CfarError::FilterL1NormExceeded);
-            }
-            f += 1;
-        }
+        validate_cfar_params::<K, L>(bank.all_coeffs(), history.len(), W, N, alpha)?;
 
         // Обнуляем историю энергий, чтобы начальная скользящая сумма 0 строго совпадала с буфером.
-        history.clear_with(&U32F30::ZERO);
+        let hlen = history.len();
+        for _ in 0..hlen {
+            let _ = history.push_sample(U32F30::ZERO);
+        }
 
         Ok(Self {
             bank,
@@ -207,43 +239,6 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
         self.sum.sum()
     }
 
-    /// Единый холодный конструктор поверх сырых буферов со стороны C (`A-02`, `A-13`).
-    ///
-    /// Объединяет инициализацию кольцевых буферов сигнала/истории, банка фильтров
-    /// и валидацию параметров детектора в один вызов с единой ошибкой `CfarError`.
-    ///
-    /// # Errors
-    /// Возвращает `CfarError::CBuf`, `CfarError::FilterBank`, `HistoryTooSmall`,
-    /// `AlphaOutOfBudget` или `FilterL1NormExceeded`.
-    ///
-    /// # Safety
-    /// * `coeffs` валиден для чтения `coeffs_len` элементов `I16F15`, не мутирует и живёт не меньше детектора.
-    /// * `signal_ptr` валиден для записи `signal_size` элементов `I16F15`, выровнен под `I16F15` и живёт не меньше детектора.
-    /// * `history_ptr` валиден для записи `history_size` элементов `U32F30`, выровнен под `U32F30` и живёт не меньше детектора.
-    /// * Области памяти не пересекаются и не имеют конфликтующего алиасинга.
-    pub unsafe fn from_raw_parts(
-        coeffs: *const I16F15,
-        coeffs_len: usize,
-        signal_ptr: *mut I16F15,
-        signal_size: usize,
-        history_ptr: *mut U32F30,
-        history_size: usize,
-        alpha: U32F16,
-    ) -> Result<Self, CfarError> {
-        let signal = unsafe { CBuf2N::from_elem(signal_ptr, signal_size, &I16F15::ZERO)? };
-        if coeffs.is_null() || !coeffs.is_aligned() {
-            return Err(CfarError::FilterBank(FilterError::InsufficientCoeffs));
-        }
-        let coeffs_slice: &'static [I16F15] =
-            unsafe { core::slice::from_raw_parts(coeffs, coeffs_len) };
-        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>::try_new(
-            coeffs_slice,
-            signal,
-        )?;
-        let history = unsafe { CBuf2N::from_elem(history_ptr, history_size, &U32F30::ZERO)? };
-        Self::new(bank, history, alpha)
-    }
-
     /// Количество обработанных входных отсчётов.
     #[inline]
     pub fn samples_seen(&self) -> usize {
@@ -258,27 +253,34 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
 
     /// Ссылка на внутренний банк фильтров.
     #[inline]
-    pub const fn bank(&self) -> &FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L> {
+    pub const fn bank(&self) -> &FilterBankStage<I16F15, C, B, K, L> {
         &self.bank
     }
 
     /// Ссылка на кольцевую историю энергий.
     #[inline]
-    pub const fn history(&self) -> &CBuf2N<U32F30> {
+    pub const fn history(&self) -> &H {
         &self.history
     }
 
-    /// Разбирает детектор на `(FilterBankStage, CBuf2N<U32F30>)` без освобождения внешней памяти.
+    /// Разбирает детектор на `(FilterBankStage, H)` без освобождения внешней памяти.
     #[inline]
-    pub fn into_parts(self) -> (FilterBankStage<I16F15, &'static [I16F15], CBuf2N<I16F15>, K, L>, CBuf2N<U32F30>) {
+    pub fn into_parts(self) -> (FilterBankStage<I16F15, C, B, K, L>, H) {
         (self.bank, self.history)
     }
 
     /// Полностью сбрасывает состояние детектора (сигнал, историю энергий, сумму фона и прогрев).
     #[inline]
     pub fn reset(&mut self) {
-        self.bank.signal_mut().clear_with(&I16F15::ZERO);
-        self.history.clear_with(&U32F30::ZERO);
+        let slen = self.bank.signal().len();
+        let sig = self.bank.signal_mut();
+        for _ in 0..slen {
+            let _ = sig.push_sample(I16F15::ZERO);
+        }
+        let hlen = self.history.len();
+        for _ in 0..hlen {
+            let _ = self.history.push_sample(U32F30::ZERO);
+        }
         self.sum.reset();
         self.samples_seen = 0;
     }
@@ -293,14 +295,12 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
                     max_reduce_op(acc, (k, y.square()))
                 });
 
-        // 3. Одна голова записи в общей истории энергий CBuf2N<U32F30>.
-        self.history.push(best_energy);
+        // 3. Одна голова записи в общей истории энергий H.
+        let _ = self.history.push_sample(best_energy);
 
         // 4. Обновление скользящей суммы переносящими операциями (лаги W и W + N из const).
-        let w_lag: isize = const { W as isize };
-        let wn_lag: isize = const { (W + N) as isize };
-        let incoming = u64::from(self.history.get(w_lag).to_bits());
-        let outgoing = u64::from(self.history.get(wn_lag).to_bits());
+        let incoming = u64::from(self.history.sample_lag(W).to_bits());
+        let outgoing = u64::from(self.history.sample_lag(W + N).to_bits());
         let s_raw = self.sum.update(incoming, outgoing);
 
         // 5. Сравнение в u64 через каталог GradedMul (грейд 46 с обеих сторон, запас 6 бит).
@@ -331,8 +331,12 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CaCfarDetec
     }
 }
 
-impl<const K: usize, const L: usize, const W: usize, const N: usize> Stage<I16F15>
-    for CaCfarDetector<K, L, W, N>
+impl<C, B, H, const K: usize, const L: usize, const W: usize, const N: usize> Stage<I16F15>
+    for CaCfarDetector<C, B, H, K, L, W, N>
+where
+    C: AsRef<[I16F15]>,
+    B: CircularBuffer<Item = I16F15>,
+    H: CircularBuffer<Item = U32F30>,
 {
     type Out = CfarDecision;
 
@@ -345,16 +349,17 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> Stage<I16F1
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ring_buf::CBuf2N;
 
     #[test]
     fn test_constructor_validation_cold_path() {
-        static COEFFS_OK: [I16F15; 4] = [
+        let coeffs_ok = [
             I16F15::from_bits(16384),
             I16F15::from_bits(-16384),
             I16F15::from_bits(32767),
             I16F15::ZERO,
         ];
-        static COEFFS_BAD_L1: [I16F15; 4] = [
+        let coeffs_bad_l1 = [
             I16F15::from_bits(20000),
             I16F15::from_bits(20000),
             I16F15::ZERO,
@@ -364,76 +369,98 @@ mod tests {
         // Слишком маленький буфер истории (< W + N + 1 = 7)
         let mut sig_mem = [I16F15::ZERO; 4];
         let mut hist_small = [U32F30::ZERO; 4];
-        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 2, 2>::try_new(
-            &COEFFS_OK[..],
+        let bank = FilterBankStage::<I16F15, [I16F15; 4], CBuf2N<I16F15>, 2, 2>::try_new(
+            coeffs_ok,
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
         let hbuf = unsafe { CBuf2N::from_raw_parts(hist_small.as_mut_ptr(), 4).unwrap() };
         assert_eq!(
-            CaCfarDetector::<2, 2, 2, 4>::new(bank, hbuf, U32F16::from_int(3)).err(),
+            CaCfarDetector::<[I16F15; 4], CBuf2N<I16F15>, CBuf2N<U32F30>, 2, 2, 2, 4>::new(
+                bank,
+                hbuf,
+                U32F16::from_int(3),
+            )
+            .err(),
             Some(CfarError::HistoryTooSmall)
         );
 
         // alpha > 16.0
         let mut hist_ok = [U32F30::ZERO; 8];
-        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 2, 2>::try_new(
-            &COEFFS_OK[..],
+        let bank = FilterBankStage::<I16F15, [I16F15; 4], CBuf2N<I16F15>, 2, 2>::try_new(
+            coeffs_ok,
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
         let hbuf = unsafe { CBuf2N::from_raw_parts(hist_ok.as_mut_ptr(), 8).unwrap() };
         assert_eq!(
-            CaCfarDetector::<2, 2, 2, 4>::new(bank, hbuf, U32F16::from_bits(MAX_ALPHA_RAW + 1)).err(),
+            CaCfarDetector::<[I16F15; 4], CBuf2N<I16F15>, CBuf2N<U32F30>, 2, 2, 2, 4>::new(
+                bank,
+                hbuf,
+                U32F16::from_bits(MAX_ALPHA_RAW + 1),
+            )
+            .err(),
             Some(CfarError::AlphaOutOfBudget)
         );
 
         // l1-норма > 1.0
-        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 2, 2>::try_new(
-            &COEFFS_BAD_L1[..],
+        let bank = FilterBankStage::<I16F15, [I16F15; 4], CBuf2N<I16F15>, 2, 2>::try_new(
+            coeffs_bad_l1,
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
         let hbuf = unsafe { CBuf2N::from_raw_parts(hist_ok.as_mut_ptr(), 8).unwrap() };
         assert_eq!(
-            CaCfarDetector::<2, 2, 2, 4>::new(bank, hbuf, U32F16::from_int(3)).err(),
+            CaCfarDetector::<[I16F15; 4], CBuf2N<I16F15>, CBuf2N<U32F30>, 2, 2, 2, 4>::new(
+                bank,
+                hbuf,
+                U32F16::from_int(3),
+            )
+            .err(),
             Some(CfarError::FilterL1NormExceeded)
         );
     }
 
     #[test]
     fn test_warmup_0_to_w_plus_n_flags_zero_energy_and_tie_breaking() {
-        // K = 3, L = 2, W = 2, N = 4 => прогрев ровно W + N = 6 отсчётов (шаги 0..6).
-        // Каналы 1 и 2 имеют одинаковую амплитуду отклика (проверка равенства максимумов -> индекс 1).
-        static COEFFS: [I16F15; 6] = [
-            I16F15::from_bits(4096),  I16F15::ZERO, // k=0: 0.125
-            I16F15::from_bits(16384), I16F15::ZERO, // k=1: 0.5
-            I16F15::from_bits(-16384), I16F15::ZERO, // k=2: -0.5 (равная энергия с k=1)
+        let coeffs = [
+            I16F15::from_bits(4096),
+            I16F15::ZERO, // k=0: 0.125
+            I16F15::from_bits(16384),
+            I16F15::ZERO, // k=1: 0.5
+            I16F15::from_bits(-16384),
+            I16F15::ZERO, // k=2: -0.5 (равная энергия с k=1)
         ];
         let mut sig_mem = [I16F15::ZERO; 4];
         let mut hist_mem = [U32F30::ZERO; 8];
-        let bank = FilterBankStage::<I16F15, &'static [I16F15], CBuf2N<I16F15>, 3, 2>::try_new(
-            &COEFFS[..],
+        let bank = FilterBankStage::<I16F15, &[I16F15], CBuf2N<I16F15>, 3, 2>::try_new(
+            &coeffs[..],
             unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
         )
         .unwrap();
         let hist = unsafe { CBuf2N::from_raw_parts(hist_mem.as_mut_ptr(), 8).unwrap() };
-        let mut det = CaCfarDetector::<3, 2, 2, 4>::new(bank, hist, U32F16::from_int(3)).unwrap();
+        let mut det =
+            CaCfarDetector::<&[I16F15], CBuf2N<I16F15>, CBuf2N<U32F30>, 3, 2, 2, 4>::new(
+                bank,
+                hist,
+                U32F16::from_int(3),
+            )
+            .unwrap();
 
-        // Шаги 0..6 (W + N = 6 отсчётов): прогрев не завершён, тревога подавлена даже на импульсе
         for step in 0..6 {
-            let s = if step == 2 { I16F15::from_bits(30000) } else { I16F15::ZERO };
+            let s = if step == 2 {
+                I16F15::from_bits(30000)
+            } else {
+                I16F15::ZERO
+            };
             let dec = det.step_sample(s);
             assert!(dec.is_warming_up(), "expected warming_up at step {}", step);
             assert!(!dec.is_alarm(), "alarm must be suppressed at step {}", step);
             if step == 2 {
-                // Равенство энергий k=1 и k=2 -> побеждает наименьший индекс 1
                 assert_eq!(dec.filter_idx, 1);
             }
         }
 
-        // Шаг 6 (после прогрева): на нулевом сигнале e^2 == 0 => тревога НЕ срабатывает (S-3)
-        // Пропустим остаток импульса из окна фона
         for _ in 0..8 {
             let dec = det.step_sample(I16F15::ZERO);
             assert!(!dec.is_warming_up());
@@ -442,7 +469,6 @@ mod tests {
             assert_eq!(dec.energy, U32F30::ZERO);
         }
 
-        // Сильный импульс на нулевом фоне после прогрева -> немедленная тревога на lag = 0
         let dec = det.step_sample(I16F15::from_bits(20000));
         assert!(!dec.is_warming_up());
         assert!(dec.is_alarm());
@@ -451,30 +477,32 @@ mod tests {
     }
 
     #[test]
-    fn test_from_raw_parts_stage_pipeline_reset_and_send_sync() {
+    fn test_pipeline_reset_and_send_sync() {
         use dsp_core::{Id, Pipeline};
 
         fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<CaCfarDetector<2, 2, 2, 4>>();
+        assert_send_sync::<CaCfarDetector<[I16F15; 4], CBuf2N<I16F15>, CBuf2N<U32F30>, 2, 2, 2, 4>>();
 
-        static COEFFS: [I16F15; 4] = [
-            I16F15::from_bits(16384), I16F15::ZERO,
-            I16F15::from_bits(8192), I16F15::ZERO,
+        let coeffs = [
+            I16F15::from_bits(16384),
+            I16F15::ZERO,
+            I16F15::from_bits(8192),
+            I16F15::ZERO,
         ];
         let mut sig_mem = [I16F15::ZERO; 4];
         let mut hist_mem = [U32F30::ZERO; 8];
-        let det = unsafe {
-            CaCfarDetector::<2, 2, 2, 4>::from_raw_parts(
-                COEFFS.as_ptr(),
-                COEFFS.len(),
-                sig_mem.as_mut_ptr(),
-                sig_mem.len(),
-                hist_mem.as_mut_ptr(),
-                hist_mem.len(),
-                U32F16::from_int(3),
-            )
-            .unwrap()
-        };
+        let bank = FilterBankStage::<I16F15, [I16F15; 4], CBuf2N<I16F15>, 2, 2>::try_new(
+            coeffs,
+            unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
+        )
+        .unwrap();
+        let hist = unsafe { CBuf2N::from_raw_parts(hist_mem.as_mut_ptr(), 8).unwrap() };
+        let det = CaCfarDetector::<[I16F15; 4], CBuf2N<I16F15>, CBuf2N<U32F30>, 2, 2, 2, 4>::new(
+            bank,
+            hist,
+            U32F16::from_int(3),
+        )
+        .unwrap();
 
         let mut pipe = Pipeline::new(Id).then(det);
         for _ in 0..6 {
@@ -484,7 +512,6 @@ mod tests {
         assert!(alarm_dec.is_alarm());
         assert_eq!(alarm_dec.filter_idx, 0);
 
-        // Сброс возвращает детектор в фазу прогрева
         pipe.inner.second.reset();
         assert_eq!(pipe.inner.second.samples_seen(), 0);
         assert_eq!(pipe.inner.second.noise_sum(), 0);

@@ -364,7 +364,6 @@ where
 ///
 /// Полностью отвязана от конкретного хранилища (`CBuf2N`) и конкретного числового типа.
 /// Потоковый обход `fold_outputs` вычисляет все каналы за один сдвиг окна с $O(1)$ стека по `K`.
-#[repr(C)]
 pub struct FilterBankStage<T, C, B, const K: usize, const L: usize> {
     coeffs: C,
     signal: B,
@@ -510,6 +509,7 @@ where
 {
     type Out = [T; K];
 
+    /// Материализует `[T; K]` на стеке; для больших `K` используйте `fold_outputs` ($O(1)$ стека).
     #[inline]
     fn step(&mut self, input: T) -> [T; K] {
         let _ = self.signal.push_sample(input);

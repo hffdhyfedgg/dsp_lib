@@ -203,36 +203,6 @@ macro_rules! impl_add {
     };
 }
 
-macro_rules! impl_sub_unsigned_branchless {
-    ($name:ident, $inner:ty, $wide:ty) => {
-        impl<const A: u32, const B: u32> Sub<$name<B>> for $name<A> {
-            type Output = $name<A>;
-            #[inline]
-            fn sub(self, rhs: $name<B>) -> Self::Output {
-                let rhs_bits = arm_convert_raw_expr!($inner, $wide, rhs.bits, B, A, Unsigned);
-                let lhs = self.bits as u32;
-                let rhs_value = rhs_bits as u32;
-                let difference: u32;
-                let mask: u32;
-                unsafe {
-                    core::arch::asm!(
-                        "subs {difference}, {lhs}, {rhs}",
-                        "mov {mask}, #0",
-                        "sbc {mask}, {mask}, {mask}",
-                        "mvn {mask}, {mask}",
-                        "and {difference}, {difference}, {mask}",
-                        difference = out(reg) difference,
-                        mask = out(reg) mask,
-                        lhs = in(reg) lhs,
-                        rhs = in(reg) rhs_value,
-                        options(nomem, nostack)
-                    );
-                }
-                Self::from_bits(difference as $inner)
-            }
-        }
-    };
-}
 
 macro_rules! impl_sub {
     ($name:ident, i32, i64, Signed) => {

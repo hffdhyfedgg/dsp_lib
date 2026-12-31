@@ -1,0 +1,12 @@
+[package]
+name = "fixed-conformance"
+version = "0.1.0"
+edition = "2024"
+description = "Cross-platform no_std conformance test runner stub for fixed (x86 / QEMU / STM32)."
+
+[dependencies]
+fixed = { path = "../fixed", default-features = false }
+
+[features]
+default = []
+fixed-arm-v7em = ["fixed/fixed-arm-v7em"]

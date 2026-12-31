@@ -9,7 +9,12 @@ default = []
 # Enables ARMv7E-M DSP instructions only on explicitly reviewed targets
 # (`thumbv7em-none-eabi` and `thumbv7em-none-eabihf`).
 fixed-arm-v7em = []
+# Enables `core::fmt::Display` in release/embedded builds (always enabled on host debug builds).
+display = []
+# Enables `algebras::ApproxScalar::to_f64` verification hooks.
+verify = ["algebras/verify"]
 # Hidden reference functions used by host differential tests.
 test-support = []
 
 [dependencies]
+algebras = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/algebras", default-features = false }

@@ -29,7 +29,6 @@ impl core::fmt::Display for DelayError {
 /// Элементарная задержка на один шаг $g = \circlearrowleft_V(p, q_0)$, где $p(x, q) = (q, x)$.
 ///
 /// Не требует никаких коллекций; время прогрева $w = 1$.
-#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Delay1<T> {
     state: T,
@@ -73,7 +72,6 @@ impl<T> Stage<T> for Delay1<T> {
 /// Задержка ровно на длину циклической коллекции $d = \mathrm{len}(B)$ за один вызов `overwrite`.
 ///
 /// Требует минимальный набор трейтов: `collections_traits::{Circular, Overwrite}`.
-#[repr(C)]
 pub struct DelayFull<B> {
     buf: B,
 }
@@ -128,7 +126,6 @@ where
 ///
 /// При `delay == 0` возвращает только что записанный отсчёт `x[n]`.
 /// При `delay == d` возвращает `x[n - d]`; время прогрева равно `d`.
-#[repr(C)]
 pub struct DelayLine<B> {
     buf: B,
     delay: usize,
@@ -151,6 +148,9 @@ where
     }
 
     /// Создаёт линию задержки без runtime-проверки.
+    ///
+    /// Контракт: вызывающий гарантирует `delay < buf.len()` (иначе `circular_at` обернётся по модулю `len`).
+    /// Для однократной проверки используйте [`DelayLine::try_new`].
     #[inline(always)]
     pub const fn new(buf: B, delay: usize) -> Self {
         Self { buf, delay }

@@ -30,6 +30,8 @@ pub enum SignalError {
     InvalidWindowLen,
     /// Новая длина продолжения нулём меньше исходной длины сигнала.
     TargetLenTooSmall,
+    /// Базы индексов двух сигналов не совпадают (`lhs.len() != rhs.len()`).
+    LengthMismatch,
 }
 
 #[cfg(feature = "error-text")]
@@ -39,6 +41,7 @@ impl core::fmt::Display for SignalError {
             Self::WindowOutOfBounds => f.write_str("Signal: window offset + len exceeds signal length"),
             Self::InvalidWindowLen => f.write_str("Signal: invalid window length"),
             Self::TargetLenTooSmall => f.write_str("Signal: zero-pad target length < signal length"),
+            Self::LengthMismatch => f.write_str("Signal: signal lengths must match"),
         }
     }
 }
@@ -276,6 +279,19 @@ where
 pub struct SignalAddView<A, B> {
     lhs: A,
     rhs: B,
+    len: usize,
+}
+
+impl<A: Signal, B: Signal<Value = A::Value>> SignalAddView<A, B> {
+    /// Холодный конструктор: проверяет общую базу индексов `lhs.len() == rhs.len()`.
+    #[inline]
+    pub fn try_new(lhs: A, rhs: B) -> Result<Self, SignalError> {
+        let len = lhs.len();
+        if len != rhs.len() {
+            return Err(SignalError::LengthMismatch);
+        }
+        Ok(Self { lhs, rhs, len })
+    }
 }
 
 impl<A, B> Signal for SignalAddView<A, B>
@@ -288,7 +304,7 @@ where
 
     #[inline(always)]
     fn len(&self) -> usize {
-        self.lhs.len().min(self.rhs.len())
+        self.len
     }
 
     #[inline(always)]
@@ -302,6 +318,19 @@ where
 pub struct SignalSubView<A, B> {
     lhs: A,
     rhs: B,
+    len: usize,
+}
+
+impl<A: Signal, B: Signal<Value = A::Value>> SignalSubView<A, B> {
+    /// Холодный конструктор: проверяет общую базу индексов `lhs.len() == rhs.len()`.
+    #[inline]
+    pub fn try_new(lhs: A, rhs: B) -> Result<Self, SignalError> {
+        let len = lhs.len();
+        if len != rhs.len() {
+            return Err(SignalError::LengthMismatch);
+        }
+        Ok(Self { lhs, rhs, len })
+    }
 }
 
 impl<A, B> Signal for SignalSubView<A, B>
@@ -314,7 +343,7 @@ where
 
     #[inline(always)]
     fn len(&self) -> usize {
-        self.lhs.len().min(self.rhs.len())
+        self.len
     }
 
     #[inline(always)]
@@ -377,6 +406,19 @@ where
 pub struct SignalMulView<A, B> {
     lhs: A,
     rhs: B,
+    len: usize,
+}
+
+impl<A: Signal, B: Signal<Value = A::Value>> SignalMulView<A, B> {
+    /// Холодный конструктор: проверяет общую базу индексов `lhs.len() == rhs.len()`.
+    #[inline]
+    pub fn try_new(lhs: A, rhs: B) -> Result<Self, SignalError> {
+        let len = lhs.len();
+        if len != rhs.len() {
+            return Err(SignalError::LengthMismatch);
+        }
+        Ok(Self { lhs, rhs, len })
+    }
 }
 
 impl<A, B> Signal for SignalMulView<A, B>
@@ -389,7 +431,7 @@ where
 
     #[inline(always)]
     fn len(&self) -> usize {
-        self.lhs.len().min(self.rhs.len())
+        self.len
     }
 
     #[inline(always)]
@@ -664,17 +706,27 @@ impl<S: Signal> Signal for CyclicShift<S> {
 /// Остаётся обычным [`Signal`], поэтому поверх него сразу работают:
 /// - `sum_signal(&ind)` — число превышений;
 /// - `max_signal(&ind)` — наличие хотя бы одного превышения;
-/// - `s.mul_pointwise(ind)` — маскирование $s \cdot \mathbf{1}_>(s, \theta)$.
+/// - `s.try_mul_pointwise(ind)` — маскирование $s \cdot \mathbf{1}_>(s, \theta)$.
 #[derive(Debug, Clone, Copy)]
 pub struct ThresholdIndicator<S, Th> {
     signal: S,
     threshold: Th,
+    len: usize,
 }
 
-impl<S, Th> ThresholdIndicator<S, Th> {
-    #[inline(always)]
-    pub const fn new(signal: S, threshold: Th) -> Self {
-        Self { signal, threshold }
+impl<S: Signal, Th: Signal<Value = S::Value>> ThresholdIndicator<S, Th> {
+    /// Холодный конструктор: проверяет общую базу индексов `signal.len() == threshold.len()`.
+    #[inline]
+    pub fn try_new(signal: S, threshold: Th) -> Result<Self, SignalError> {
+        let len = signal.len();
+        if len != threshold.len() {
+            return Err(SignalError::LengthMismatch);
+        }
+        Ok(Self {
+            signal,
+            threshold,
+            len,
+        })
     }
 }
 
@@ -688,7 +740,7 @@ where
 
     #[inline(always)]
     fn len(&self) -> usize {
-        self.signal.len().min(self.threshold.len())
+        self.len
     }
 
     #[inline(always)]
@@ -722,6 +774,9 @@ where
 }
 
 /// Скалярное произведение сигналов $\langle s, t \rangle_I = \sum_{i \in I} s(i) \cdot t(i)$.
+///
+/// Контракт горячего пути: `lhs.len() == rhs.len()` (для проверки один раз на холодном пути
+/// используйте [`try_inner_product`]).
 #[inline]
 pub fn inner_product<A, B>(lhs: &A, rhs: &B) -> A::Value
 where
@@ -729,7 +784,7 @@ where
     B: Signal<Value = A::Value> + ?Sized,
     A::Value: ApproxOp<Add> + ApproxOp<Mul>,
 {
-    let n = lhs.len().min(rhs.len());
+    let n = lhs.len();
     let mut acc = A::Value::zero();
     let mut i = 0;
     while i < n {
@@ -737,6 +792,20 @@ where
         i += 1;
     }
     acc
+}
+
+/// Проверяемый вариант [`inner_product`] для холодного пути: проверяет `lhs.len() == rhs.len()`.
+#[inline]
+pub fn try_inner_product<A, B>(lhs: &A, rhs: &B) -> Result<A::Value, SignalError>
+where
+    A: Signal + ?Sized,
+    B: Signal<Value = A::Value> + ?Sized,
+    A::Value: ApproxOp<Add> + ApproxOp<Mul>,
+{
+    if lhs.len() != rhs.len() {
+        return Err(SignalError::LengthMismatch);
+    }
+    Ok(inner_product(lhs, rhs))
 }
 
 /// Энергия сигнала $E(s) := \langle s, s \rangle_I = \sum_{i \in I} s(i)^2$.
@@ -846,31 +915,25 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
-    fn add_signal<Other: Signal<Value = Self::Value>>(
+    fn try_add_signal<Other: Signal<Value = Self::Value>>(
         self,
         other: Other,
-    ) -> SignalAddView<Self, Other>
+    ) -> Result<SignalAddView<Self, Other>, SignalError>
     where
         Self::Value: ApproxOp<Add>,
     {
-        SignalAddView {
-            lhs: self,
-            rhs: other,
-        }
+        SignalAddView::try_new(self, other)
     }
 
     #[inline(always)]
-    fn sub_signal<Other: Signal<Value = Self::Value>>(
+    fn try_sub_signal<Other: Signal<Value = Self::Value>>(
         self,
         other: Other,
-    ) -> SignalSubView<Self, Other>
+    ) -> Result<SignalSubView<Self, Other>, SignalError>
     where
         Self::Value: ApproxOp<Sub>,
     {
-        SignalSubView {
-            lhs: self,
-            rhs: other,
-        }
+        SignalSubView::try_new(self, other)
     }
 
     #[inline(always)]
@@ -893,28 +956,25 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
-    fn mul_pointwise<Other: Signal<Value = Self::Value>>(
+    fn try_mul_pointwise<Other: Signal<Value = Self::Value>>(
         self,
         other: Other,
-    ) -> SignalMulView<Self, Other>
+    ) -> Result<SignalMulView<Self, Other>, SignalError>
     where
         Self::Value: ApproxOp<Mul>,
     {
-        SignalMulView {
-            lhs: self,
-            rhs: other,
-        }
+        SignalMulView::try_new(self, other)
     }
 
     #[inline(always)]
-    fn gt_indicator<Th: Signal<Value = Self::Value>>(
+    fn try_gt_indicator<Th: Signal<Value = Self::Value>>(
         self,
         threshold: Th,
-    ) -> ThresholdIndicator<Self, Th>
+    ) -> Result<ThresholdIndicator<Self, Th>, SignalError>
     where
         Self::Value: ApproxScalar + PartialOrd,
     {
-        ThresholdIndicator::new(self, threshold)
+        ThresholdIndicator::try_new(self, threshold)
     }
 
     #[inline(always)]
@@ -931,6 +991,17 @@ pub trait SignalExt: Signal + Sized {
         Self::Value: ApproxOp<Add> + ApproxOp<Mul>,
     {
         inner_product(self, other)
+    }
+
+    #[inline(always)]
+    fn try_dot<Other: Signal<Value = Self::Value> + ?Sized>(
+        &self,
+        other: &Other,
+    ) -> Result<Self::Value, SignalError>
+    where
+        Self::Value: ApproxOp<Add> + ApproxOp<Mul>,
+    {
+        try_inner_product(self, other)
     }
 
     #[inline(always)]
@@ -1003,6 +1074,8 @@ mod tests {
         let ones = ConstSignal::new(1_i32, 3);
         // <s, 1>_I == Σ_I(s)
         assert_eq!(s.dot(&ones), s.sum());
+        assert_eq!(s.try_dot(&ones), Ok(s.sum()));
+        assert_eq!(s.try_dot(&ConstSignal::new(1_i32, 2)), Err(SignalError::LengthMismatch));
         // Энергия E(s) = 1 + 4 + 9 = 14
         assert_eq!(s.energy(), 14);
         // Однородность второй степени: E(alpha * s) = alpha^2 * E(s)
@@ -1019,15 +1092,17 @@ mod tests {
 
         // Пороговый индикатор 1_>(s, theta) из сквозного примера Главы 2
         let theta = ConstSignal::new(1_i32, 3);
-        let ind = (&s).gt_indicator(theta);
+        let ind = (&s).try_gt_indicator(theta).unwrap();
         assert!(signal_eq(&ind, &[0_i32, 0, 1]));
         // Сумма превышений
         assert_eq!(ind.sum(), 1);
         // Наличие превышения: max(1_>(s, theta)) == 1 <=> max(s - theta) > 0
         assert_eq!(ind.max_val(), 1);
-        assert!((&s).sub_signal(theta).max_val() > 0);
+        assert!((&s).try_sub_signal(theta).unwrap().max_val() > 0);
         // Маскирование: s * 1_>(s, theta) = (0, 0, 3)
-        let masked = (&s).mul_pointwise(ind);
+        let masked = (&s).try_mul_pointwise(ind).unwrap();
+        // Несовпадение баз индексов отклоняется на холодном пути
+        assert_eq!((&s).try_add_signal(ConstSignal::new(0_i32, 2)).err(), Some(SignalError::LengthMismatch));
         assert!(signal_eq(&masked, &[0_i32, 0, 3]));
     }
 

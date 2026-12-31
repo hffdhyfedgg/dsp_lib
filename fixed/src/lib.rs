@@ -50,9 +50,15 @@
  compile_error!(
      "feature `fixed-arm-v7em` is supported only for reviewed targets `thumbv7em-none-eabi` and `thumbv7em-none-eabihf`; it must not be enabled on ARMv6-M or an unverified target"
  );
+ mod algebras_impl;
+ mod backend;
+ #[cfg(any(feature = "display", all(debug_assertions, not(target_os = "none"))))]
+ mod display;
+ mod elementary;
  pub mod mac;
  mod power;
  mod traits;
+ pub use algebras_impl::FixedError;
  pub use traits::{DownFrom, FixedBitConversion, FixedBits, GradedMul, Square, ToFixed, UpFrom};
  #[macro_use]
  mod macros;

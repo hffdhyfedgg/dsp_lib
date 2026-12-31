@@ -6,7 +6,7 @@
 
 1. **Ноль `Option`/`Result` в горячих циклах.** Все потоковые методы (`step`, `push_sample`, `sample_lag`, `dot_circular_slices`, `fold_outputs`) тотальны и возвращают значение напрямую. Проверяемые варианты (`try_*`) вынесены на холодный путь конструирования.
 2. **Без паник на горячем пути.** Валидация параметров (`PowerOfTwoCapacity`/`ValidatedPow2`, `DelayLine::try_new`, `FirStage::try_new`, `FilterBankStage::try_new`, `Window::try_new`, `Configurable::validate`) выполняется один раз при создании стадии, сигнала или буфера.
-3. **Минимум ветвлений (`if`) и постоянное время.** В `Pow2CircularBuffer`/`CBuf2N` индексация сводится к одной побитовой маске `& mask`, а в `collections-traits::CircularBuf` убрано целочисленное деление на горячем пути.
+3. **Минимум ветвлений (`if`) и постоянное время.** В `Pow2CircularBuffer`/`CBuf2N` индексация сводится к одной побитовой маске `& mask`, в `collections-traits::CircularBuf` убрано 128-битное деление и `% N` в `fold`/`overwrite` (в `slot(index)` остаётся `index % N` для произвольного `N`; для `N = 2^k` `CBuf2N` переопределяет доступ через `& mask`).
 
 ## 2. Карта крейтов (зависимости строго сверху вниз)
 
@@ -46,7 +46,7 @@ assert!(pipe.step(2.0_f32));
   - 16-битные пары (`I16F15 × I16F15`, `I16F12 × I16F12`) в `i64`: при $L \le 1024$ сумма $\le 2^{40} \ll 2^{63}$.
   - Энергия `Square`: `I16F15 -> U32F30` (`(-32768)^2 = 2^30`, без сдвига).
   - Порог CA-CFAR в `u64`: $(e_i^2 N) \ll 16 \le 2^{54}$, $\alpha S_i \le 2^{58} < 2^{64}$ (запас 6 бит).
-- **Безопасность и C-ABI:** все `unsafe` документированы через `# Safety` (валидность, выравнивание под `T`, инициализация, время жизни, отсутствие алиасинга); ключевые структуры состояния и результата (`CBuf2N`, `CapVec`, `Delay1`, `DelayFull`, `DelayLine`, `CircularSlidingSum`, `FirStage`, `FilterBankStage`, `SlidingSum`, `CfarDecision`, `CaCfarDetector`) помечены `#[repr(C)]`, а все `Fixed*` — `#[repr(transparent)]`. Таблица инструкций ARMv7E-M (`SMLALD`/`SMLALDX`/`SSAT`/`USAT`/`QADD`) — в `fixed/src/mac.rs`.
+- **Безопасность и C-ABI:** все `unsafe` документированы через `# Safety` (валидность, выравнивание под `T`, инициализация, время жизни, отсутствие алиасинга); обобщённые стадии ЦОС (`Delay1`, `DelayFull`, `DelayLine`, `CircularSlidingSum`, `SlidingSum`, `FirStage`, `FilterBankStage`) **не** помечаются `#[repr(C)]`; C-ABI-обёртки пишутся отдельно, а `#[repr(C)]` несут конкретные хранилища поверх сырых указателей (`CBuf2N`, `CapVec`) и плоские структуры результата (`CfarDecision`). Rust-сторона работает в `no_alloc` и не освобождает переданную из Си память. Таблица инструкций ARMv7E-M (`SMLALD`/`SMLALDX`/`SSAT`/`USAT`/`QADD`) — в `fixed/src/mac.rs`.
 
 ## 5. Глоссарий (`spec/GOALS.md` 3.2)
 

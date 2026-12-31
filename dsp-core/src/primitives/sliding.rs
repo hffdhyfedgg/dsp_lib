@@ -106,7 +106,6 @@ impl SlidingAcc for Wrapping<i64> {
 }
 
 /// Скользящая сумма за $O(1)$ на отсчёт по паре `(incoming, outgoing)`.
-#[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SlidingSum<Acc: SlidingAcc> {
     acc: Acc,
@@ -181,7 +180,6 @@ impl<Acc: SlidingAcc> Stage<(Acc, Acc)> for SlidingSum<Acc> {
 ///
 /// На горячем пути `step` выполняет ровно один `overwrite` и два сложения/вычитания
 /// без ветвлений, деления и `Option`/`Result`.
-#[repr(C)]
 pub struct CircularSlidingSum<Acc: SlidingAcc, B> {
     acc: Acc,
     buf: B,

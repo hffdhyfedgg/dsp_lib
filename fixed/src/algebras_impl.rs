@@ -269,7 +269,7 @@ macro_rules! impl_elementary_64 {
             #[inline]
             pub fn exp2(self) -> Self {
                 let x_q24 = i64_to_q24(self.to_bits(), FRAC);
-                let r = elementary::exp2_q24_to_u64_sat(x_q24, FRAC.min(62), Self::MAX.to_bits() as u64);
+                let r = elementary::exp2_q24_to_u64_sat(x_q24, FRAC.min(63), Self::MAX.to_bits() as u64);
                 Self::from_bits(r as i64)
             }
 
@@ -277,7 +277,7 @@ macro_rules! impl_elementary_64 {
             pub fn exp(self) -> Self {
                 let x_q24 = i64_to_q24(self.to_bits(), FRAC) as i64;
                 let scaled = ((x_q24 * 1_549_082_005_i64) >> 30).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-                let r = elementary::exp2_q24_to_u64_sat(scaled, FRAC.min(62), Self::MAX.to_bits() as u64);
+                let r = elementary::exp2_q24_to_u64_sat(scaled, FRAC.min(63), Self::MAX.to_bits() as u64);
                 Self::from_bits(r as i64)
             }
 
@@ -294,7 +294,7 @@ macro_rules! impl_elementary_64 {
                 }
                 let neg = self.to_bits() < 0 && (exp & 1) != 0;
                 let abs = Self::from_bits(self.to_bits().saturating_abs());
-                let p = abs.pow((-exp) as u32);
+                let p = abs.pow(exp.unsigned_abs());
                 if p.to_bits() == 0 {
                     return Self::ZERO;
                 }
@@ -313,7 +313,7 @@ macro_rules! impl_elementary_64 {
                 let l2 = i64_to_q24(self.log2().to_bits(), FRAC) as i64;
                 let y = i64_to_q24(exp.to_bits(), FRAC) as i64;
                 let prod = ((y * l2) >> 24).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-                let r = elementary::exp2_q24_to_u64_sat(prod, FRAC.min(62), Self::MAX.to_bits() as u64);
+                let r = elementary::exp2_q24_to_u64_sat(prod, FRAC.min(63), Self::MAX.to_bits() as u64);
                 Self::from_bits(r as i64)
             }
         }
@@ -374,7 +374,7 @@ macro_rules! impl_elementary_64 {
             #[inline]
             pub fn exp2(self) -> Self {
                 let x_q24 = u64_to_q24(self.to_bits(), FRAC);
-                let r = elementary::exp2_q24_to_u64_sat(x_q24, FRAC.min(62), Self::MAX.to_bits());
+                let r = elementary::exp2_q24_to_u64_sat(x_q24, FRAC.min(63), Self::MAX.to_bits());
                 Self::from_bits(r)
             }
 
@@ -382,7 +382,7 @@ macro_rules! impl_elementary_64 {
             pub fn exp(self) -> Self {
                 let x_q24 = u64_to_q24(self.to_bits(), FRAC) as i64;
                 let scaled = ((x_q24 * 1_549_082_005_i64) >> 30).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-                let r = elementary::exp2_q24_to_u64_sat(scaled, FRAC.min(62), Self::MAX.to_bits());
+                let r = elementary::exp2_q24_to_u64_sat(scaled, FRAC.min(63), Self::MAX.to_bits());
                 Self::from_bits(r)
             }
 
@@ -397,7 +397,7 @@ macro_rules! impl_elementary_64 {
                 if exp > 0 {
                     return self.pow(exp as u32);
                 }
-                let p = self.pow((-exp) as u32);
+                let p = self.pow(exp.unsigned_abs());
                 if p.to_bits() == 0 {
                     Self::ZERO
                 } else {
@@ -413,7 +413,7 @@ macro_rules! impl_elementary_64 {
                 let l2 = u64_to_q24(self.log2().to_bits(), FRAC) as i64;
                 let y = u64_to_q24(exp.to_bits(), FRAC) as i64;
                 let prod = ((y * l2) >> 24).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-                let r = elementary::exp2_q24_to_u64_sat(prod, FRAC.min(62), Self::MAX.to_bits());
+                let r = elementary::exp2_q24_to_u64_sat(prod, FRAC.min(63), Self::MAX.to_bits());
                 Self::from_bits(r)
             }
         }
@@ -503,7 +503,7 @@ fn scale_q24_to_u64(q24: i32, frac: u32) -> u64 {
 // =============================================================================
 
 macro_rules! impl_checked_methods {
-    ($name:ident, $inner:ty, Signed) => {
+    ($name:ident, $inner:ty, $wide:ty, Signed) => {
         impl<const FRAC: u32> $name<FRAC> {
             #[inline]
             pub fn checked_add(self, rhs: Self) -> Result<Self, FixedError> {
@@ -523,9 +523,9 @@ macro_rules! impl_checked_methods {
 
             #[inline]
             pub fn checked_mul(self, rhs: Self) -> Result<Self, FixedError> {
-                let prod = (self.to_bits() as i128) * (rhs.to_bits() as i128);
+                let prod = (self.to_bits() as $wide) * (rhs.to_bits() as $wide);
                 let shifted = prod >> FRAC;
-                if shifted < (<$inner>::MIN as i128) || shifted > (<$inner>::MAX as i128) {
+                if shifted < (<$inner>::MIN as $wide) || shifted > (<$inner>::MAX as $wide) {
                     Err(FixedError::Overflow)
                 } else {
                     Ok(Self::from_bits(shifted as $inner))
@@ -537,10 +537,10 @@ macro_rules! impl_checked_methods {
                 if rhs.to_bits() == 0 {
                     return Err(FixedError::DivisionByZero);
                 }
-                let num = (self.to_bits() as i128) << FRAC;
-                let den = rhs.to_bits() as i128;
+                let num = (self.to_bits() as $wide) << FRAC;
+                let den = rhs.to_bits() as $wide;
                 let q = num / den;
-                if q < (<$inner>::MIN as i128) || q > (<$inner>::MAX as i128) {
+                if q < (<$inner>::MIN as $wide) || q > (<$inner>::MAX as $wide) {
                     Err(FixedError::Overflow)
                 } else {
                     Ok(Self::from_bits(q as $inner))
@@ -548,7 +548,7 @@ macro_rules! impl_checked_methods {
             }
         }
     };
-    ($name:ident, $inner:ty, Unsigned) => {
+    ($name:ident, $inner:ty, $wide:ty, Unsigned) => {
         impl<const FRAC: u32> $name<FRAC> {
             #[inline]
             pub fn checked_add(self, rhs: Self) -> Result<Self, FixedError> {
@@ -568,9 +568,9 @@ macro_rules! impl_checked_methods {
 
             #[inline]
             pub fn checked_mul(self, rhs: Self) -> Result<Self, FixedError> {
-                let prod = (self.to_bits() as u128) * (rhs.to_bits() as u128);
+                let prod = (self.to_bits() as $wide) * (rhs.to_bits() as $wide);
                 let shifted = prod >> FRAC;
-                if shifted > (<$inner>::MAX as u128) {
+                if shifted > (<$inner>::MAX as $wide) {
                     Err(FixedError::Overflow)
                 } else {
                     Ok(Self::from_bits(shifted as $inner))
@@ -582,10 +582,10 @@ macro_rules! impl_checked_methods {
                 if rhs.to_bits() == 0 {
                     return Err(FixedError::DivisionByZero);
                 }
-                let num = (self.to_bits() as u128) << FRAC;
-                let den = rhs.to_bits() as u128;
+                let num = (self.to_bits() as $wide) << FRAC;
+                let den = rhs.to_bits() as $wide;
                 let q = num / den;
-                if q > (<$inner>::MAX as u128) {
+                if q > (<$inner>::MAX as $wide) {
                     Err(FixedError::Overflow)
                 } else {
                     Ok(Self::from_bits(q as $inner))
@@ -595,21 +595,24 @@ macro_rules! impl_checked_methods {
     };
 }
 
-impl_checked_methods!(FixedI8, i8, Signed);
-impl_checked_methods!(FixedU8, u8, Unsigned);
-impl_checked_methods!(FixedI16, i16, Signed);
-impl_checked_methods!(FixedU16, u16, Unsigned);
-impl_elementary_and_checked_32_checked!(FixedI32, i32, Signed);
-impl_elementary_and_checked_32_checked!(FixedU32, u32, Unsigned);
-impl_checked_methods!(FixedI64, i64, Signed);
-impl_checked_methods!(FixedU64, u64, Unsigned);
+impl_checked_methods!(FixedI8, i8, i64, Signed);
+impl_checked_methods!(FixedU8, u8, u64, Unsigned);
+impl_checked_methods!(FixedI16, i16, i64, Signed);
+impl_checked_methods!(FixedU16, u16, u64, Unsigned);
+impl_checked_methods!(FixedI32, i32, i64, Signed);
+impl_checked_methods!(FixedU32, u32, u64, Unsigned);
+impl_checked_methods!(FixedI64, i64, i128, Signed);
+impl_checked_methods!(FixedU64, u64, u128, Unsigned);
 
-macro_rules! impl_elementary_and_checked_32_checked {
-    ($name:ident, $inner:ty, $sign:ident) => {
-        impl_checked_methods!($name, $inner, $sign);
-    };
+/// Вещественная величина `1 LSB = 2^(-frac)` для `ErrorBound` в формате IEEE-754 `f64`.
+#[inline]
+const fn lsb_delta(frac: u32) -> f64 {
+    if frac >= 1023 {
+        0.0
+    } else {
+        f64::from_bits((1023_u64 - (frac as u64)) << 52)
+    }
 }
-use impl_elementary_and_checked_32_checked;
 
 // =============================================================================
 // Реализация трейтов algebras::ApproxScalar / ApproxOp / ApproxUnaryOp / CheckedApproxOp
@@ -672,7 +675,7 @@ macro_rules! impl_algebras_fixed {
 
         impl<const FRAC: u32> ApproxOp<Mul> for $name<FRAC> {
             const ERROR_BOUND: ErrorBound = ErrorBound {
-                delta: 1.0,
+                delta: lsb_delta(FRAC),
                 rho: 0.0,
             };
             const OVERFLOW_POLICY: OverflowPolicy = OverflowPolicy::Saturating;
@@ -685,7 +688,7 @@ macro_rules! impl_algebras_fixed {
 
         impl<const FRAC: u32> ApproxOp<MeadowDiv> for $name<FRAC> {
             const ERROR_BOUND: ErrorBound = ErrorBound {
-                delta: 1.0,
+                delta: lsb_delta(FRAC),
                 rho: 0.0,
             };
             const OVERFLOW_POLICY: OverflowPolicy = OverflowPolicy::Saturating;
@@ -731,7 +734,7 @@ macro_rules! impl_algebras_fixed {
 
         impl<const FRAC: u32> ApproxUnaryOp<MeadowInv> for $name<FRAC> {
             const ERROR_BOUND: ErrorBound = ErrorBound {
-                delta: 1.0,
+                delta: lsb_delta(FRAC),
                 rho: 0.0,
             };
             const OVERFLOW_POLICY: OverflowPolicy = OverflowPolicy::Saturating;
@@ -843,7 +846,7 @@ macro_rules! impl_algebras_fixed {
         impl<const FRAC: u32> CheckedApproxOp<Mul> for $name<FRAC> {
             type Error = FixedError;
             const ERROR_BOUND: ErrorBound = ErrorBound {
-                delta: 1.0,
+                delta: lsb_delta(FRAC),
                 rho: 0.0,
             };
 
@@ -856,7 +859,7 @@ macro_rules! impl_algebras_fixed {
         impl<const FRAC: u32> CheckedApproxOp<MeadowDiv> for $name<FRAC> {
             type Error = FixedError;
             const ERROR_BOUND: ErrorBound = ErrorBound {
-                delta: 1.0,
+                delta: lsb_delta(FRAC),
                 rho: 0.0,
             };
 

@@ -8,6 +8,7 @@ use fixed::{
 
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     // 1. Граничные контракты (луговые/насыщающие) для I32F16 и U32F16
+    ctx.start_case("elem_boundaries");
     let mut h_bnd = Fnv1a32::new();
     let mut ok_bnd = true;
 
@@ -67,6 +68,7 @@ pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     ctx.finish_case("elem_boundaries", ok_bnd, h_bnd.finish());
 
     // 2. Сетка I32F16 (положительные точки от 1/64 до 1000)
+    ctx.start_case("elem_i32f16");
     let mut h_i32 = Fnv1a32::new();
     let mut ok_i32 = true;
     let raw_pos_i32: [i32; 16] = [
@@ -158,6 +160,7 @@ pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     ctx.finish_case("elem_i32f16", ok_i32, h_i32.finish());
 
     // 3. Все остальные ширины: 8, 16, 32 (unsigned), 64 (включая FRAC=63)
+    ctx.start_case("elem_all_widths");
     let mut h_all = Fnv1a32::new();
     let mut ok_all = true;
 

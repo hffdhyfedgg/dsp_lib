@@ -332,6 +332,8 @@ def check_rust_invariants() -> tuple[list[str], list[str], list[str]]:
                     if re.search(r"\bas\s+", line):
                         if re.search(r"(?:to_bits|to_raw)\(\)\s+as\s+", line):
                             errors.append(f"{rel_path}:{ln_no}: forbidden fixed-width `as` cast (N-06): {line.strip()}")
+                        elif re.search(r"<[^;]*\bas\s+[A-Z]\w*", line) and not re.search(r"\bas\s+(?:u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize|f32|f64)\b", line):
+                            continue
                         else:
                             as_audit.append(f"{rel_path}:{ln_no}: {line.strip()}")
 

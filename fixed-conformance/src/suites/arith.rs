@@ -9,6 +9,7 @@ use fixed::{
 
 macro_rules! check_signed_arith {
     ($ctx:expr, $h:expr, $ty:ty, $push:ident, $name:literal, $raw_vals:expr) => {{
+        $ctx.start_case($name);
         let vals = $raw_vals;
         let mut ok = true;
         // Луговое деление на ноль: x / 0 == 0
@@ -73,6 +74,7 @@ macro_rules! check_signed_arith {
 
 macro_rules! check_unsigned_arith {
     ($ctx:expr, $h:expr, $ty:ty, $push:ident, $name:literal, $raw_vals:expr) => {{
+        $ctx.start_case($name);
         let vals = $raw_vals;
         let mut ok = true;
         for &r in &vals {
@@ -107,6 +109,14 @@ macro_rules! check_unsigned_arith {
                 $h.$push((a - b).to_bits());
                 $h.$push((a * b).to_bits());
                 $h.$push((a / b).to_bits());
+                match a.checked_add(b) {
+                    Ok(v) => $h.$push(v.to_bits()),
+                    Err(_) => $h.push_u8(0xE1),
+                }
+                match a.checked_sub(b) {
+                    Ok(v) => $h.$push(v.to_bits()),
+                    Err(_) => $h.push_u8(0xE2),
+                }
                 match a.checked_mul(b) {
                     Ok(v) => $h.$push(v.to_bits()),
                     Err(_) => $h.push_u8(0xE3),

@@ -68,6 +68,7 @@ pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     let init_accs: [i64; 4] = [0, 123_456_789, -987_654_321, 1_i64 << 40];
 
     // 1. Прямое парное накопление (чётные/нечётные длины и невыровненные смещения)
+    ctx.start_case("mac_dual_forward");
     let mut h_fwd = Fnv1a32::new();
     let mut ok_fwd = true;
     for &acc0 in &init_accs {
@@ -89,6 +90,7 @@ pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     ctx.finish_case("mac_dual_forward", ok_fwd, h_fwd.finish());
 
     // 2. Обратное парное накопление (SMLALDX на ARMv7E-M)
+    ctx.start_case("mac_dual_reverse");
     let mut h_rev = Fnv1a32::new();
     let mut ok_rev = true;
     for &acc0 in &init_accs {
@@ -110,6 +112,7 @@ pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     ctx.finish_case("mac_dual_reverse", ok_rev, h_rev.finish());
 
     // 3. Эпилог ssat_i16 (SSAT #16 на ARMv7E-M)
+    ctx.start_case("mac_ssat_i16");
     let mut h_sat = Fnv1a32::new();
     let mut ok_sat = true;
     let test_accs: [i64; 11] = [

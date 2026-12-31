@@ -1,0 +1,29 @@
+[workspace]
+
+[package]
+name = "conformance-stm32"
+version = "0.1.0"
+edition = "2024"
+description = "STM32 HIL (Hardware-in-the-Loop) runner for fixed-conformance over defmt-rtt + probe-rs with DWT cycle counting."
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+defmt = "0.3"
+defmt-rtt = "0.4"
+fixed-conformance = { path = "../../fixed-conformance", default-features = false }
+panic-probe = { version = "0.3", features = ["print-defmt"] }
+
+[features]
+default = ["fixed-arm-v7em"]
+fixed-arm-v7em = ["fixed-conformance/fixed-arm-v7em"]
+# Включает разблокировку DWT LAR (0xE000_1FB0) для Cortex-M7 (STM32F7 / STM32H7).
+cortex-m7 = []
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+overflow-checks = false
+debug-assertions = false
+debug = 2

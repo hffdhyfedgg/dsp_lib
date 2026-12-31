@@ -13,6 +13,9 @@ pub mod suites;
 
 /// Потоковый приёмник результатов тестов (зависит от платформы запуска).
 pub trait TestReporter {
+    /// Вызывается непосредственно перед началом вычислений кейса (например, для сброса `DWT::CYCCNT`).
+    #[inline]
+    fn on_start(&mut self, _name: &'static str) {}
     /// Вызывается при успешном прохождении набора с его локальным хешем `digest`.
     fn on_pass(&mut self, name: &'static str, digest: u32);
     /// Вызывается при провале набора (или расхождении общего хеша `EXPECTED_DIGEST`).
@@ -32,7 +35,7 @@ pub struct TestSummary {
 ///
 /// Любое отклонение в 1 бит (1 ULP) на ARMv7E-M (`fixed-arm-v7em`) меняет `summary.digest`
 /// и фиксируется функцией [`run_and_verify`] как провал `"digest_mismatch"`.
-pub const EXPECTED_DIGEST: u32 = 0x0D4D_61A8;
+pub const EXPECTED_DIGEST: u32 = 0x8273_0F08;
 
 /// Общее число тестовых кейсов в [`run_all`].
 pub const EXPECTED_CASES: u32 = 18;
@@ -131,6 +134,12 @@ impl<'a, R: TestReporter> SuiteContext<'a, R> {
             failed: 0,
             total: Fnv1a32::new(),
         }
+    }
+
+    /// Уведомляет [`TestReporter`] о старте вычислений кейса (для точного замера тактов).
+    #[inline]
+    pub fn start_case(&mut self, name: &'static str) {
+        self.reporter.on_start(name);
     }
 
     /// Фиксирует завершение одного кейса: подмешивает его `case_digest` в общий хеш

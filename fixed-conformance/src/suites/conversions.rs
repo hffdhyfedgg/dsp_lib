@@ -7,6 +7,7 @@ use fixed::{
 };
 
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
+    ctx.start_case("conversions_and_grades");
     let mut h = Fnv1a32::new();
     let mut ok = true;
 

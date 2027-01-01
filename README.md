@@ -32,8 +32,8 @@
 # 1. Все юнит-, интеграционные и doc-тесты по workspace
 cargo test
 
-# 2. Генерация HTML-документации rustdoc (строго без предупреждений)
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --open
+# 2. Генерация HTML-документации rustdoc с офлайн-KaTeX (формулы работают без интернета)
+./scripts/build_docs.sh --open
 
 # 3. Интеграционный тест C11-библиотеки (собирает libdsp_ffi.a и линкует с gcc)
 ./scripts/run_c_ffi_test.sh
@@ -63,6 +63,7 @@ assert!(pipe.step(2.0_f32));
 
 | Файл | Назначение | Требования / особенности |
 | --- | --- | --- |
+| `scripts/build_docs.sh` | Собирает `rustdoc` (`-D warnings`) с заголовком `docs/katex-header.html` и копирует локальные ассеты `docs/katex/` (CSS/JS + 20 `.woff2` шрифтов) в `target/doc/katex/` для 100% офлайн-рендера формул | `cargo` (опц. `--open`) |
 | `scripts/run_c_ffi_test.sh` | Собирает `libdsp_ffi.a` (`--release --features panic-handler`), компилирует `dsp-ffi/tests/c_integration.c` с `gcc -std=c11 -Wall -Wextra -Werror -O2` и запускает тест | `cargo`, `gcc` |
 | `scripts/run_qemu_conformance.sh` | Собирает `runners/conformance-qemu` для `thumbv7em-none-eabihf` и `thumbv7em-none-eabi` (`fixed-arm-v7em` и `basic`) и запускает под `qemu-system-arm -M mps2-an386` | `qemu-system-arm`, таргеты `thumbv7em-none-*` |
 | `scripts/run_stm32_conformance.sh` | Собирает `runners/conformance-stm32` и (при передаче `--flash <CHIP>`) прошивает плату STM32 через `probe-rs` с выводом `defmt` и замерами тактов `DWT::CYCCNT` | `probe-rs` (опционально `--features cortex-m7` для STM32F7/H7) |

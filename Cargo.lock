@@ -31,6 +31,7 @@ name = "detect"
 version = "0.1.0"
 dependencies = [
  "algebras",
+ "collections-traits",
  "dsp-core",
  "fixed",
  "ring-buf",
@@ -46,6 +47,16 @@ dependencies = [
  "fixed",
  "ring-buf",
  "verify-core",
+]
+
+[[package]]
+name = "dsp-ffi"
+version = "0.1.0"
+dependencies = [
+ "detect",
+ "dsp-core",
+ "fixed",
+ "ring-buf",
 ]
 
 [[package]]

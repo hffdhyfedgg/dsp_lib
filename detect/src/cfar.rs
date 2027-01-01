@@ -2,21 +2,22 @@
 //!
 //! Обобщённый [`CaCfarDetector`] не привязан к конкретному хранилищу и **не** помечается
 //! `#[repr(C)]` (уточнение `A-13`): он принимает любые хранилища коэффициентов `C: AsRef<[I16F15]>`
-//! и кольцевых буферов `B: CircularBuffer<Item = I16F15>`, `H: CircularBuffer<Item = U32F30>`.
+//! и кольцевых буферов `B: CircularBuffer<Item = I16F15>`, `H: Circular<Item = U32F30> + Overwrite`.
 //! Плоская C-ABI-обёртка вынесена в отдельный модуль [`crate::cfar_ffi`].
 //!
 //! # Архитектура (`A-03`, `C-03`, `C-04`)
 //! - `FilterBankStage<I16F15, C, B, K, L>` с потоковым обходом `fold_outputs_i16f15` (стек $O(1)$ по `K`).
 //! - Энергия через `Square` (`I16F15 -> U32F30`, без сдвига, `N-07`).
 //! - Единая история энергий `H` (одна голова записи, ёмкость `>= W + N + 1`).
-//! - Скользящая сумма `SlidingSum<u64>` с переносящей арифметикой (`A-09`, `A-12`).
+//! - Скользящая сумма `SlidingSum<ModU64>` с переносящей арифметикой (`A-09`, `A-12`).
 //! - Сравнение в `u64` без деления и без 128-битной арифметики (`N-05`):
 //!   `((e^2 * N) << 16) >= alpha * S_i` (запас 6 бит).
 
 use core::mem::{align_of, offset_of, size_of};
-use core::num::NonZeroUsize;
+use collections_traits::{Circular, Overwrite};
+use core::num::{NonZeroUsize, Wrapping};
 use dsp_core::{
-    max_reduce_op, FilterBankStage, FilterError, SlidingSum, Stage, MAX_REDUCE_IDENTITY,
+    max_reduce_op, FilterBankStage, FilterError, ModU64, SlidingSum, Stage, MAX_REDUCE_IDENTITY,
 };
 use fixed::{FixedBits, GradedMul, Square, I16F15, U32F16, U32F30, U64F30};
 use ring_buf::{CBufError, CircularBuffer};
@@ -177,7 +178,7 @@ pub struct CaCfarDetector<C, B, H, const K: usize, const L: usize, const W: usiz
 {
     bank: FilterBankStage<I16F15, C, B, K, L>,
     history: H,
-    sum: SlidingSum<u64>,
+    sum: SlidingSum<ModU64>,
     samples_seen: usize,
     alpha: U32F16,
 }
@@ -187,7 +188,7 @@ impl<C, B, H, const K: usize, const L: usize, const W: usize, const N: usize>
 where
     C: AsRef<[I16F15]>,
     B: CircularBuffer<Item = I16F15>,
-    H: CircularBuffer<Item = U32F30>,
+    H: Circular<Item = U32F30> + Overwrite,
 {
     /// Создаёт CA-CFAR детектор (холодный путь с полной проверкой контрактов).
     ///
@@ -221,13 +222,13 @@ where
         // Обнуляем историю энергий, чтобы начальная скользящая сумма 0 строго совпадала с буфером.
         let hlen = history.len();
         for _ in 0..hlen {
-            let _ = history.push_sample(U32F30::ZERO);
+            let _ = history.overwrite(U32F30::ZERO);
         }
 
         Ok(Self {
             bank,
             history,
-            sum: SlidingSum::new(n_nz),
+            sum: SlidingSum::new_zero(n_nz),
             samples_seen: 0,
             alpha,
         })
@@ -236,7 +237,7 @@ where
     /// Холодный диагностический доступ к текущей скользящей сумме энергий $S_i$ (грейд 30).
     #[inline]
     pub fn noise_sum(&self) -> u64 {
-        self.sum.sum()
+        self.sum.sum().0
     }
 
     /// Количество обработанных входных отсчётов.
@@ -279,7 +280,7 @@ where
         }
         let hlen = self.history.len();
         for _ in 0..hlen {
-            let _ = self.history.push_sample(U32F30::ZERO);
+            let _ = self.history.overwrite(U32F30::ZERO);
         }
         self.sum.reset();
         self.samples_seen = 0;
@@ -296,12 +297,12 @@ where
                 });
 
         // 3. Одна голова записи в общей истории энергий H.
-        let _ = self.history.push_sample(best_energy);
+        let _ = self.history.overwrite(best_energy);
 
         // 4. Обновление скользящей суммы переносящими операциями (лаги W и W + N из const).
-        let incoming = u64::from(self.history.sample_lag(W).to_bits());
-        let outgoing = u64::from(self.history.sample_lag(W + N).to_bits());
-        let s_raw = self.sum.update(incoming, outgoing);
+        let incoming = Wrapping(u64::from(self.history.circular_at((-1isize).wrapping_sub(const { W as isize })).to_bits()));
+        let outgoing = Wrapping(u64::from(self.history.circular_at((-1isize).wrapping_sub(const { (W + N) as isize })).to_bits()));
+        let s_raw = self.sum.update(incoming, outgoing).0;
 
         // 5. Сравнение в u64 через каталог GradedMul (грейд 46 с обеих сторон, запас 6 бит).
         let n_u16: u16 = const { N as u16 };
@@ -336,7 +337,7 @@ impl<C, B, H, const K: usize, const L: usize, const W: usize, const N: usize> St
 where
     C: AsRef<[I16F15]>,
     B: CircularBuffer<Item = I16F15>,
-    H: CircularBuffer<Item = U32F30>,
+    H: Circular<Item = U32F30> + Overwrite,
 {
     type Out = CfarDecision;
 
@@ -516,5 +517,40 @@ mod tests {
         assert_eq!(pipe.inner.second.samples_seen(), 0);
         assert_eq!(pipe.inner.second.noise_sum(), 0);
         assert!(pipe.step(I16F15::from_bits(20000)).is_warming_up());
+    }
+
+    #[test]
+    fn test_history_with_collections_traits_circular_buf() {
+        use collections_traits::CircularBuf;
+
+        let coeffs = [
+            I16F15::from_bits(16384),
+            I16F15::ZERO,
+            I16F15::from_bits(8192),
+            I16F15::ZERO,
+        ];
+        let mut sig_mem = [I16F15::ZERO; 4];
+        let bank = FilterBankStage::<I16F15, [I16F15; 4], CBuf2N<I16F15>, 2, 2>::try_new(
+            coeffs,
+            unsafe { CBuf2N::from_raw_parts(sig_mem.as_mut_ptr(), 4).unwrap() },
+        )
+        .unwrap();
+        let hist: CircularBuf<U32F30, 8> = CircularBuf::from_array([U32F30::ZERO; 8]).unwrap();
+        let mut det =
+            CaCfarDetector::<[I16F15; 4], CBuf2N<I16F15>, CircularBuf<U32F30, 8>, 2, 2, 2, 4>::new(
+                bank,
+                hist,
+                U32F16::from_int(3),
+            )
+            .unwrap();
+
+        for _ in 0..8 {
+            let dec = det.step_sample(I16F15::ZERO);
+            assert!(!dec.is_alarm());
+        }
+        let dec = det.step_sample(I16F15::from_bits(20000));
+        assert!(!dec.is_warming_up());
+        assert!(dec.is_alarm());
+        assert_eq!(dec.filter_idx, 0);
     }
 }

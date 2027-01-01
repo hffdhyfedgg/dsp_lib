@@ -399,9 +399,11 @@ where
     }
 
     #[inline(always)]
-    pub fn filter_coeffs(&self, k: usize) -> &[T] {
-        let start = k * L;
-        &self.coeffs.as_ref()[start..start + L]
+    pub fn filter_coeffs(&self, k: usize) -> Option<&[T]> {
+        if k >= K {
+            return None;
+        }
+        self.coeffs.as_ref().chunks_exact(L).nth(k)
     }
 
     #[inline(always)]

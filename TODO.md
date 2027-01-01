@@ -7,6 +7,15 @@
 
 Отложенные возможности (включая возврат к формальной верификации на Verus и симметричное опорное окно CA-CFAR) зафиксированы в закрытом списке `spec/GOALS.md` 2.4 (`G-05`).
 
+### Выполнено в Эпохе 7 (архитектурная чистка + C-FFI слой `dsp-ffi`)
+- `detect/src/cfar_ffi.rs`: плоская структура `CfarDetectorC` с `noise_sum: u64`, удалены неиспользуемое поле `coeffs_len` и двойное обнуление `history`.
+- `detect/src/cfar.rs`: ослаблено ограничение на историю `H` до `collections_traits::Circular<Item = U32F30> + Overwrite`, добавлен тест с `collections_traits::CircularBuf`.
+- `dsp-core/src/primitives/sliding.rs`: удалён дублирующий трейт `SlidingAcc`, добавлены псевдонимы `ModU64`/`ModI64`/`ModU32`/`ModI32`, `SlidingSum<Acc = ModU64>` / `CircularSlidingSum` / `SlidingWindowSum` переведены на `algebras::AbelianGroup<Add>`.
+- `dsp-core/src/signal.rs`: `SeqSignal::sample` стал тотальным через расширение нулём (`Default`), добавлены `Reversed<S>` и `SignalExt::reversed()`.
+- `dsp-core/src/primitives/signals.rs`: `FilterBankStage::filter_coeffs` возвращает `Option<&[T]>`.
+- `dsp-ffi`: новый `no_std`/`no_alloc` крейт (`staticlib` + `rlib`), C11-заголовок `dsp-ffi/include/dsp_ffi.h`, интеграционный тест `dsp-ffi/tests/c_integration.c` (успешно собран и запущен `gcc -std=c11 -Wall -Wextra -Werror -O2`), скрипт `scripts/run_c_ffi_test.sh`.
+- Гигиена: удалены 4 устаревших `.txt`-дампа чатов из `dsp-core/docs/todo/` и `ring-buf/docs/issues/`, обновлены `README.md` и `scripts/verify_invariants.py`.
+
 ### Выполнено в Эпохе 6 (`runners/conformance-stm32`, доводка `fixed-conformance`, `workflow/acceptance.md`)
 - `fixed-conformance`: добавлен хук `TestReporter::on_start` (для чистого замера тактов без накладных расходов RTT), добавлены `checked_add`/`checked_sub` в парный цикл `check_unsigned_arith!`, зафиксирован обновлённый эталонный `EXPECTED_DIGEST = 0x8273_0F08`.
 - `runners/conformance-stm32`: отдельный standalone HIL-крейт на `cortex-m`, `cortex-m-rt`, `defmt`, `defmt-rtt`, `panic-probe`, с замером тактов `DWT::CYCCNT` (и опциональной фичей `cortex-m7` для разблокировки `DWT.lar`), консервативной `memory.x` (`0x0800_0000`, `256K` FLASH / `64K` RAM), `.cargo/config.toml` (`-Tlink.x`, `-Tdefmt.x`, `DEFMT_LOG=info`) и скриптом `scripts/run_stm32_conformance.sh`.

@@ -7,7 +7,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-CRATES = ["fixed", "fixed-conformance", "ring-buf", "dsp-core", "detect", "probe"]
+CRATES = ["fixed", "fixed-conformance", "ring-buf", "dsp-core", "detect", "probe", "dsp-ffi"]
 EXPECTED_INVARIANT_COUNT = 52
 
 

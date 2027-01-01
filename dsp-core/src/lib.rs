@@ -62,8 +62,8 @@ pub use primitives::{
         SignalMeadowDiv, SignalMul, SignalSub, ThresholdIndicatorStage,
     },
     sliding::{
-        ApproxEnergy, ApproxEnergyBank, CircularSlidingSum, SlidingAcc, SlidingSum,
-        SlidingWindowSum,
+        ApproxEnergy, ApproxEnergyBank, CircularSlidingSum, ModI32, ModI64, ModU32, ModU64,
+        SlidingSum, SlidingWindowSum,
     },
 };
 

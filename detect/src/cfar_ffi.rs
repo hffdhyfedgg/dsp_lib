@@ -2,14 +2,11 @@
 //!
 //! Обобщённый [`crate::CaCfarDetector`] не помечается `#[repr(C)]`. Для взаимодействия
 //! с Си используется отдельная плоская структура [`CfarDetectorC`], содержащая только
-//! `NonNull`/числовые поля и `CBuf2N` (без `'a`, срезов, `Option` и `Result`).
+//! `NonNull`/числовые поля и `CBuf2N` (без `'a`, срезов, `Option`, `Result` и `repr(Rust)`-полей).
 //! Вся память принадлежит вызывающей C-стороне (`no_alloc`): Rust память не освобождает.
 
-use core::num::NonZeroUsize;
 use core::ptr::NonNull;
-use dsp_core::{
-    dot_i16f15_reverse_slices, max_reduce_op, FilterError, SlidingSum, MAX_REDUCE_IDENTITY,
-};
+use dsp_core::{dot_i16f15_reverse_slices, max_reduce_op, FilterError, MAX_REDUCE_IDENTITY};
 use fixed::{FixedBits, GradedMul, Square, I16F15, U32F16, U32F30, U64F30};
 use ring_buf::CBuf2N;
 
@@ -21,10 +18,9 @@ use crate::cfar::{
 #[repr(C)]
 pub struct CfarDetectorC<const K: usize, const L: usize, const W: usize, const N: usize> {
     coeffs_ptr: NonNull<I16F15>,
-    coeffs_len: usize,
     signal: CBuf2N<I16F15>,
     history: CBuf2N<U32F30>,
-    sum: SlidingSum<u64>,
+    noise_sum: u64,
     samples_seen: usize,
     alpha: U32F16,
 }
@@ -73,8 +69,6 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CfarDetecto
             );
         }
 
-        let n_nz: NonZeroUsize = const { NonZeroUsize::new(N).unwrap() };
-
         if coeffs.is_null() || !coeffs.is_aligned() {
             return Err(CfarError::FilterBank(FilterError::InsufficientCoeffs));
         }
@@ -83,36 +77,34 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CfarDetecto
         if signal.size() < L {
             return Err(CfarError::FilterBank(FilterError::InsufficientSignal));
         }
-        let mut history = unsafe { CBuf2N::from_elem(history_ptr, history_size, &U32F30::ZERO)? };
+        let history = unsafe { CBuf2N::from_elem(history_ptr, history_size, &U32F30::ZERO)? };
         let coeffs_slice = unsafe { core::slice::from_raw_parts(coeffs, coeffs_len) };
         validate_cfar_params::<K, L>(coeffs_slice, history.size(), W, N, alpha)?;
-        history.clear_with(&U32F30::ZERO);
 
         Ok(Self {
             coeffs_ptr,
-            coeffs_len,
             signal,
             history,
-            sum: SlidingSum::new(n_nz),
+            noise_sum: 0,
             samples_seen: 0,
             alpha,
         })
     }
 
-    /// Горячий шаг C-ABI детектора (стек $O(1)$ по `K`, без деления и 128-битной арифметики).
+    /// Горячий шаг C-ABI детектора: стек $O(1)$ по `K`, без деления и 128-битной арифметики.
     #[inline]
     pub fn step_sample(&mut self, sample: I16F15) -> CfarDecision {
         self.signal.push(sample);
         let (older, newer) = self.signal.as_slices();
-        // SAFETY: контракт `from_raw_parts` гарантирует валидность `coeffs_ptr` на `coeffs_len >= K * L`.
+        // SAFETY: контракт `from_raw_parts` гарантирует валидность чтения `K * L` элементов.
         let all = unsafe { core::slice::from_raw_parts(self.coeffs_ptr.as_ptr(), K * L) };
 
-        let mut acc = MAX_REDUCE_IDENTITY;
+        let mut best = MAX_REDUCE_IDENTITY;
         for (k, ch) in all.chunks_exact(L).enumerate() {
             let y = dot_i16f15_reverse_slices(older, newer, ch);
-            acc = max_reduce_op(acc, (k, y.square()));
+            best = max_reduce_op(best, (k, y.square()));
         }
-        let (best_idx, best_energy) = acc;
+        let (best_idx, best_energy) = best;
 
         self.history.push(best_energy);
 
@@ -120,12 +112,12 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CfarDetecto
         let wn_lag: isize = const { (W + N) as isize };
         let incoming = u64::from(self.history.get(w_lag).to_bits());
         let outgoing = u64::from(self.history.get(wn_lag).to_bits());
-        let s_raw = self.sum.update(incoming, outgoing);
+        self.noise_sum = self.noise_sum.wrapping_add(incoming).wrapping_sub(outgoing);
 
         let n_u16: u16 = const { N as u16 };
         let grade_shift: u32 = const { U32F16::FRAC };
         let lhs = best_energy.mul_wide(n_u16) << grade_shift;
-        let rhs = self.alpha.mul_wide(U64F30::from_bits(s_raw));
+        let rhs = self.alpha.mul_wide(U64F30::from_bits(self.noise_sum));
 
         let warmed = self.samples_seen >= W + N;
         self.samples_seen = self.samples_seen.saturating_add(1);
@@ -147,18 +139,18 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CfarDetecto
         }
     }
 
-    /// Сбрасывает состояние буферов, скользящей суммы и счётчика прогрева.
+    /// Полный сброс состояния без освобождения внешней памяти.
     #[inline]
     pub fn reset(&mut self) {
         self.signal.clear_with(&I16F15::ZERO);
         self.history.clear_with(&U32F30::ZERO);
-        self.sum.reset();
+        self.noise_sum = 0;
         self.samples_seen = 0;
     }
 
-    /// Текущая скользящая сумма энергий $S_i$ (грейд 30).
+    /// Текущая скользящая сумма энергий (грейд 30).
     #[inline]
     pub fn noise_sum(&self) -> u64 {
-        self.sum.sum()
+        self.noise_sum
     }
 }

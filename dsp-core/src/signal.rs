@@ -200,13 +200,15 @@ where
     }
 }
 
-/// Адаптер произвольной последовательности `collections_traits::Sequence` в [`Signal`].
+/// Адаптер произвольной последовательности `collections_traits::Sequence` в [`Signal`]
+/// с тотальным продолжением нулём ($j_!$): при `index >= len` возвращает `Default::default()`
+/// без паник и без строк сообщений в `.rodata`.
 #[derive(Debug, Clone, Copy)]
 pub struct SeqSignal<S>(pub S);
 
 impl<S: Sequence> Signal for SeqSignal<S>
 where
-    S::Item: Copy,
+    S::Item: Copy + Default,
 {
     type Value = S::Item;
 
@@ -217,7 +219,30 @@ where
 
     #[inline(always)]
     fn sample(&self, index: usize) -> S::Item {
-        *self.0.get(index).expect("Signal::sample contract: index < len")
+        self.0.get(index).copied().unwrap_or_default()
+    }
+}
+
+/// Обращённый сигнал (`0` = последний элемент, `k -> len - 1 - k`).
+///
+/// Частный случай переиндексации `Reindexed`: переводит хронологический порядок
+/// произвольного [`Signal`] (включая `CBuf2N`, `CircularBuf`, `&[T]`, `CapVec`)
+/// в обратный порядок / порядок задержек (стек: последний вошёл — первый вышел).
+#[derive(Debug, Clone, Copy)]
+pub struct Reversed<S>(pub S);
+
+impl<S: Signal> Signal for Reversed<S> {
+    type Value = S::Value;
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline(always)]
+    fn sample(&self, index: usize) -> S::Value {
+        let len = self.0.len();
+        self.0.sample(len.saturating_sub(1).saturating_sub(index))
     }
 }
 
@@ -889,6 +914,12 @@ pub trait SignalExt: Signal + Sized {
     #[inline(always)]
     fn map_values<W: Copy, F: Fn(Self::Value) -> W>(self, f: F) -> Mapped<Self, F, W> {
         Mapped::new(self, f)
+    }
+
+    /// Обращает порядок индексации сигнала (`0` = последний элемент).
+    #[inline(always)]
+    fn reversed(self) -> Reversed<Self> {
+        Reversed(self)
     }
 
     #[inline(always)]

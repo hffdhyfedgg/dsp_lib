@@ -47,15 +47,15 @@ pub unsafe extern "C" fn probe_dot_i16_reverse(
 }
 
 /// # Safety
-/// `sum` должен быть ненулевым, выровненным и указывать на инициализированный `SlidingSum<u64>`.
+/// `sum` должен быть ненулевым, выровненным и указывать на инициализированный `SlidingSum`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn probe_sliding_update(
-    sum: *mut SlidingSum<u64>,
+    sum: *mut SlidingSum,
     incoming: u64,
     outgoing: u64,
 ) -> u64 {
     let sum = unsafe { &mut *sum };
-    sum.update(incoming, outgoing)
+    sum.update(core::num::Wrapping(incoming), core::num::Wrapping(outgoing)).0
 }
 
 /// # Safety
@@ -99,7 +99,7 @@ pub extern "C" fn probe_fixed_exp2(x_raw: i32) -> i32 {
     I32F16::from_bits(x_raw).exp2().to_bits()
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "none", feature = "panic-handler")))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     loop {

@@ -2,9 +2,9 @@
 
 //! Интеграционные проверки алгебраических законов на потоках отсчётов (`A-05`, `A-06`, `A-12`, `S-4`).
 
-use core::num::NonZeroUsize;
+use core::num::{NonZeroUsize, Wrapping};
 use dsp_core::{
-    max_reduce_op, Chain, Id, Pipeline, SlidingAcc, SlidingSum, SlidingWindowSum, Stage,
+    max_reduce_op, Chain, Id, ModU64, Pipeline, SlidingSum, SlidingWindowSum, Stage,
     MAX_REDUCE_IDENTITY,
 };
 use fixed::U32F30;
@@ -73,8 +73,8 @@ fn law_sliding_sum_equals_direct_window_sum_on_stream() {
     const W: usize = 5;
     let stream = [10_u64, 25, 0, 100, 7, 33, 1, 999, 42, 0, 18, 77, 5];
 
-    let mut sws = SlidingWindowSum::<u64, W>::new();
-    let mut inc = SlidingSum::<u64>::new(NonZeroUsize::new(W).unwrap());
+    let mut sws = SlidingWindowSum::<W, ModU64>::new();
+    let mut inc = SlidingSum::<ModU64>::new(NonZeroUsize::new(W).unwrap());
     let mut history = [0_u64; W];
 
     for (t, &x) in stream.iter().enumerate() {
@@ -82,8 +82,8 @@ fn law_sliding_sum_equals_direct_window_sum_on_stream() {
         history[t % W] = x;
 
         let direct: u64 = history.iter().copied().fold(0_u64, u64::wrapping_add);
-        assert_eq!(sws.step(x), direct);
-        assert_eq!(inc.step((x, outgoing)), direct);
+        assert_eq!(sws.step(Wrapping(x)), Wrapping(direct));
+        assert_eq!(inc.step((Wrapping(x), Wrapping(outgoing))), Wrapping(direct));
     }
 }
 
@@ -92,19 +92,19 @@ fn law_accumulator_monoid_and_abelian_group() {
     let vals: [u64; 5] = [0, 1, 42, u64::MAX - 3, u64::MAX];
     for &a in &vals {
         // Нейтральный элемент ZERO
-        assert_eq!(<u64 as SlidingAcc>::wrapping_add(a, u64::ZERO), a);
-        assert_eq!(<u64 as SlidingAcc>::wrapping_add(u64::ZERO, a), a);
+        assert_eq!(u64::wrapping_add(a, 0), a);
+        assert_eq!(u64::wrapping_add(0, a), a);
         // Обратный элемент: (a + b) - b == a (mod 2^64)
         for &b in &vals {
-            let ab = <u64 as SlidingAcc>::wrapping_add(a, b);
-            let ba = <u64 as SlidingAcc>::wrapping_add(b, a);
+            let ab = u64::wrapping_add(a, b);
+            let ba = u64::wrapping_add(b, a);
             assert_eq!(ab, ba); // коммутативность
-            assert_eq!(<u64 as SlidingAcc>::wrapping_sub(ab, b), a);
+            assert_eq!(u64::wrapping_sub(ab, b), a);
             for &c in &vals {
-                let lhs = <u64 as SlidingAcc>::wrapping_add(ab, c);
-                let rhs = <u64 as SlidingAcc>::wrapping_add(
+                let lhs = u64::wrapping_add(ab, c);
+                let rhs = u64::wrapping_add(
                     a,
-                    <u64 as SlidingAcc>::wrapping_add(b, c),
+                    u64::wrapping_add(b, c),
                 );
                 assert_eq!(lhs, rhs); // ассоциативность
             }

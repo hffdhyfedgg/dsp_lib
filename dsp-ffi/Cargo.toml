@@ -1,0 +1,19 @@
+[package]
+name = "dsp-ffi"
+version = "0.1.0"
+edition = "2024"
+description = "C-ABI FFI wrapper library over fixed, ring-buf, dsp-core, and detect (#![no_std], no_alloc)."
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fixed = { path = "../fixed", version = ">=0.1" }
+ring-buf = { path = "../ring-buf", version = ">=0.1", features = ["ffi"] }
+dsp-core = { path = "../dsp-core", version = ">=0.1", features = ["fixed"] }
+detect = { path = "../detect", version = ">=0.1", features = ["ffi"] }
+
+[features]
+default = []
+fixed-arm-v7em = ["fixed/fixed-arm-v7em"]
+panic-handler = []

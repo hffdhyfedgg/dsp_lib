@@ -12,15 +12,15 @@ verus = ["dep:vstd"]
 verify = ["dep:verify-core", "collections-traits/verify"]
 
 [dependencies]
-basic-abstracts = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/basic-abstracts", default-features = false }
-collections-traits = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/collections-traits", default-features = false }
-verify-core = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/verify-core", optional = true }
+basic-abstracts = { path = "../../../basic_abstracts_proj/basic-abstracts", default-features = false }
+collections-traits = { path = "../../../basic_abstracts_proj/collections-traits", default-features = false }
+verify-core = { path = "../../../basic_abstracts_proj/verify-core", optional = true }
 
 vstd = { version = "0.0.0-2026-10-04-0306", default-features = false, optional = true }
 
 [dev-dependencies]
-verify-core = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/verify-core" }
-collections-traits = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/collections-traits", features = ["verify"] }
+verify-core = { path = "../../../basic_abstracts_proj/verify-core" }
+collections-traits = { path = "../../../basic_abstracts_proj/collections-traits", features = ["verify"] }
 
 [package.metadata.verus]
 verify = true

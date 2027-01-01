@@ -117,18 +117,15 @@ pub fn dot_i16f15_reverse_slices(older: &[I16F15], newer: &[I16F15], filter: &[I
 }
 
 /// Целочисленное усреднение 64-битного аккумулятора по ненулевому количеству элементов `count`
-/// (сдвиг для степеней двойки, целочисленное деление для остальных значений).
+/// с единым округлением к нулю для всех положительных `count <= i64::MAX`.
+///
+/// При `count == 0` возвращает `T::default()`, при `count > i64::MAX` — `T::default()`.
 #[inline]
 pub fn average_raw_div<T: FixedBits>(acc: i64, count: usize) -> T {
-    if count == 0 {
+    if count == 0 || count > i64::MAX as usize {
         return T::default();
     }
-    let avg = if count.is_power_of_two() {
-        acc >> count.trailing_zeros()
-    } else {
-        acc / (count as i64)
-    };
-    T::from_i64_saturating(avg)
+    T::from_i64_saturating(acc / (count as i64))
 }
 
 #[cfg(test)]

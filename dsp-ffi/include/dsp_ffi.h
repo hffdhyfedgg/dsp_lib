@@ -8,6 +8,9 @@
  *   caller and must outlive the initialized DSP struct.
  * - Alignment & aliasing: pointers must be non-null, naturally aligned for
  *   their element type, and non-overlapping.
+ * - Non-copyable handles: do NOT copy structs containing DspCBuf2N / caller-owned
+ *   pointers (DspCBuf2N, DspFirI16F15, DspCfar4x8) by value or memcpy while active;
+ *   doing so creates overlapping mutable aliases to the same backing buffer (UB).
  * - Fixed-point formats:
  *   - I16F15 (Q15): int16_t raw value = round(x * 2^15), range [-1.0, ~1.0).
  *   - I32F16 (Q16): int32_t raw value = round(x * 2^16).
@@ -136,7 +139,7 @@ void dsp_fir_i16f15_reset(DspFirI16F15 *fir);
  */
 DspStatus dsp_envelope_f32_init(DspEnvelopeF32 *out, float gain, float threshold);
 
-/** Process one f32 sample; returns true if (gain * prev_sample)^2 >= threshold. */
+/** Process one f32 sample; returns true if (gain * prev_sample)^2 > threshold. */
 bool dsp_envelope_f32_step(DspEnvelopeF32 *env, float sample);
 
 /** Reset delay_state to 0.0f. */

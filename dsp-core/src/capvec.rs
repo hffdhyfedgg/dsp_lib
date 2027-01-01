@@ -138,6 +138,8 @@ impl<T> CapVec<T> {
     /// * **Все `cap` элементов должны быть инициализированы** (не мусор).
     /// * Выравнивание достаточно для `T`.
     /// * Буфер живёт не меньше `CapVec`.
+    /// * На всём времени жизни `CapVec` отсутствует конкурентный доступ к буферу (в том числе
+    ///   из вызывающей C-стороны и других потоков) — это обосновывает `Send`/`Sync`.
     /// * Освобождение буфера — обязанность вызывающей стороны.
     #[inline]
     pub unsafe fn from_raw_parts(ptr: *mut T, len: usize, cap: usize) -> Self {
@@ -221,7 +223,9 @@ impl<T> CapVec<T> {
     ///
     /// # Safety
     /// * `new_len <= self.cap`
-    /// * Элементы `0..new_len` должны быть инициализированы.
+    /// * **Все элементы `0..self.cap` должны быть инициализированы**: `Drop` вызывает
+    ///   `drop_in_place` на всём диапазоне `0..self.cap`, а `push_unchecked` использует
+    ///   `ptr::replace` по индексу `self.len`.
     #[inline]
     pub unsafe fn set_len(&mut self, new_len: usize) {
         self.len = new_len;
@@ -377,6 +381,22 @@ impl<T: Clone> CapVec<T> {
             cap,
             _marker: PhantomData,
         }
+    }
+
+    /// Создаёт `CapVec`, заполняя все `cap` слотов копиями `val` и устанавливая `len = cap`.
+    ///
+    /// # Safety
+    /// * `ptr` валиден для записи `cap * size_of::<T>()` байт и выровнен для `T`.
+    /// * Буфер живёт не меньше `CapVec`; конкурентный доступ извне отсутствует.
+    /// * Освобождение буфера — обязанность вызывающей стороны.
+    #[inline]
+    pub unsafe fn new_filled_full(ptr: *mut T, cap: usize, val: T) -> Self
+    where
+        T: Clone,
+    {
+        let mut v = unsafe { Self::new_filled(ptr, cap, val) };
+        v.len = cap;
+        v
     }
 }
 
@@ -963,5 +983,95 @@ mod collections_traits_tests {
         assert_eq!(<CapVec<i32> as Sequence>::get(&v, 0), Some(&77));
         <CapVec<i32> as Clear>::clear(&mut v);
         assert_eq!(<CapVec<i32> as Collection>::len(&v), 0);
+    }
+}
+
+
+impl<T> AsRef<[T]> for CapVec<T> {
+    #[inline]
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+impl<T> AsMut<[T]> for CapVec<T> {
+    #[inline]
+    fn as_mut(&mut self) -> &mut [T] {
+        self.as_mut_slice()
+    }
+}
+
+/// Лёгкая `#[repr(C)]` ссылка на неизменяемый внешний срез (`const T *` + `len`),
+/// реализующая [`AsRef<[T]>`] без привязки к `'static`.
+///
+/// Предназначена для передачи коэффициентов из C-ABI в [`crate::FirStage`] и
+/// [`crate::FilterBankStage`], когда буфер принадлежит вызывающей C-стороне.
+///
+/// # Параметры шаблона
+/// - `T` — тип элемента внешнего среза.
+#[repr(C)]
+#[derive(Debug)]
+pub struct ConstSliceRef<T> {
+    ptr: NonNull<T>,
+    len: usize,
+}
+
+impl<T> Copy for ConstSliceRef<T> {}
+
+impl<T> Clone for ConstSliceRef<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+// SAFETY: ConstSliceRef предоставляет только разделяемый доступ `&[T]`.
+unsafe impl<T: Sync> Send for ConstSliceRef<T> {}
+unsafe impl<T: Sync> Sync for ConstSliceRef<T> {}
+
+impl<T> ConstSliceRef<T> {
+    /// Создаёт ссылку на внешний неизменяемый буфер из сырого указателя и длины.
+    ///
+    /// При `len == 0` допустимо передавать `core::ptr::null()` (внутри подставляется `NonNull::dangling()`).
+    ///
+    /// # Safety
+    /// * При `len > 0` указатель `ptr` не равен `null`, выровнен для `T` и валиден для чтения
+    ///   `len` инициализированных элементов.
+    /// * Память не изменяется и не освобождается на всём времени жизни `ConstSliceRef`.
+    #[inline(always)]
+    pub unsafe fn from_raw_parts(ptr: *const T, len: usize) -> Self {
+        let nn = if len == 0 {
+            NonNull::dangling()
+        } else {
+            debug_assert!(!ptr.is_null() && ptr.is_aligned());
+            unsafe { NonNull::new_unchecked(ptr as *mut T) }
+        };
+        Self { ptr: nn, len }
+    }
+
+    /// Возвращает длину среза.
+    #[inline(always)]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Возвращает `true`, если длина равна нулю.
+    #[inline(always)]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Возвращает разделяемый срез `&[T]`.
+    #[inline(always)]
+    pub fn as_slice(&self) -> &[T] {
+        // SAFETY: гарантировано контрактом from_raw_parts.
+        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+}
+
+impl<T> AsRef<[T]> for ConstSliceRef<T> {
+    #[inline(always)]
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
     }
 }

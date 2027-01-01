@@ -1,6 +1,6 @@
 //! `ArgMax` и коммутативный моноид потоковой редукции максимума.
 
-use crate::pipeline::{PureStage, Stage};
+use crate::pipeline::{IntoState, PureStage, Reset, Stage};
 
 #[cfg(feature = "fixed")]
 use fixed::U32F30;
@@ -39,13 +39,20 @@ pub fn max_reduce_op(lhs: (usize, U32F30), rhs: (usize, U32F30)) -> (usize, U32F
 /// Поиск индекса максимума по срезу `values` (строгое `>`, при равенстве побеждает наименьший индекс).
 /// Для пустого среза возвращает `0`.
 #[inline]
-pub fn argmax_slice<T: Ord>(values: &[T]) -> usize {
-    if values.is_empty() {
-        return 0;
-    }
-    let mut best_idx = 0usize;
-    let mut i = 1usize;
-    while i < values.len() {
+pub fn argmax_slice<T: PartialOrd>(values: &[T]) -> usize {
+    let n = values.len();
+    let mut i = 0usize;
+    let mut best_idx = loop {
+        if i >= n {
+            return 0;
+        }
+        if values[i] == values[i] {
+            break i;
+        }
+        i += 1;
+    };
+    i += 1;
+    while i < n {
         if values[i] > values[best_idx] {
             best_idx = i;
         }
@@ -56,12 +63,13 @@ pub fn argmax_slice<T: Ord>(values: &[T]) -> usize {
 
 /// Стадия поиска `(индекс_максимума, значение)` для массива фиксированной длины `[T; K]`.
 ///
-/// При равенстве значений побеждает наименьший индекс (строгое `>`);
-/// на полностью нулевом векторе при `K >= 1` возвращает `(0, T::default())`.
+/// Поддерживает как `Ord`-типы (`I16F15`, `U32F30`, `i32`), так и `PartialOrd` (`f32`, `f64`).
+/// Значения, не сравнимые сами с собой (`NaN`), пропускаются; при равенстве значений побеждает
+/// наименьший индекс (строгое `>`); на полностью нулевом векторе при `K >= 1` возвращает `(0, T::default())`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ArgMax;
 
-impl<T: Copy + Ord + Default, const K: usize> Stage<[T; K]> for ArgMax {
+impl<T: Copy + PartialOrd + Default, const K: usize> Stage<[T; K]> for ArgMax {
     type Out = (usize, T);
 
     #[inline]
@@ -69,21 +77,24 @@ impl<T: Copy + Ord + Default, const K: usize> Stage<[T; K]> for ArgMax {
         if K == 0 {
             return (0, T::default());
         }
-        let mut best_idx = 0usize;
-        let mut best_val = input[0];
-        let mut i = 1usize;
-        while i < K {
-            if input[i] > best_val {
-                best_val = input[i];
-                best_idx = i;
-            }
-            i += 1;
-        }
-        (best_idx, best_val)
+        let idx = argmax_slice(&input);
+        (idx, input[idx])
     }
 }
 
-impl<T: Copy + Ord + Default, const K: usize> PureStage<[T; K]> for ArgMax {}
+impl<T: Copy + PartialOrd + Default, const K: usize> PureStage<[T; K]> for ArgMax {}
+
+impl IntoState for ArgMax {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+
+impl Reset for ArgMax {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
 
 #[cfg(test)]
 mod argmax_tests {

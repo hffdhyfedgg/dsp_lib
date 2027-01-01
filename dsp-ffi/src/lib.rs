@@ -20,7 +20,8 @@ use core::ptr;
 use detect::cfar::{CfarDecision, CFAR_FLAG_ALARM, CFAR_FLAG_WARMING_UP};
 use detect::cfar_ffi::CfarDetectorC;
 use detect::examples::pipelines::{power_to_db_i32f16, run_envelope_threshold_step};
-use dsp_core::{dot_i16f15_reverse_slices, ApproxEnergy, ConstThreshold, Delay1, Pipeline, SignalGain};
+use dsp_core::{
+    IntoState,dot_i16f15_reverse_slices, ApproxEnergy, ConstThreshold, Delay1, Pipeline, SignalGain};
 use fixed::{I16F15, I32F16, U32F16, U32F30};
 use ring_buf::CBuf2N;
 
@@ -214,7 +215,8 @@ pub unsafe extern "C" fn dsp_envelope_f32_step(env: *mut DspEnvelopeF32, sample:
         .then(ApproxEnergy)
         .then(ConstThreshold::new(env.threshold));
     let triggered = run_envelope_threshold_step(&mut pipe, sample);
-    env.delay_state = *pipe.inner.first.first.first.state();
+    let (((delay_state, ()), ()), ()) = pipe.into_state();
+    env.delay_state = delay_state;
     triggered
 }
 

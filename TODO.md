@@ -36,3 +36,28 @@
 ### Выполнено в Эпохе 3.1 (`fixed`) и Эпохе 3 (`ring-buf`, `dsp-core`)
 - Интеграция всех `Fixed{I,U}{8,16,32,64}<FRAC>` с `algebras`, разделение лугового деления и `checked_*`, бэкенды `basic`/`arm_v7em` (0 ULP), элементарные функции без `i128` на 8/16/32-битных путях, стековый `Display`.
 - Переименование `Ring*` → `Circular*`, слой сигналов `dsp-core/src/signal.rs`, отвязка примитивов `dsp-core` от конкретных хранилищ.
+
+## Эпоха 8 — Исправления по независимому аудиту `dsp-core`
+- [x] Фичи Cargo: `"fixed?/verify"` в `dsp-core/Cargo.toml` (`--all-features` и `--no-default-features` собираются чисто).
+- [x] `FilterBankStage::try_new`: проверка `K == 0 || L == 0` -> `Err(FilterError::InvalidGeometry)`.
+- [x] `FirDot` (64-битный MAC `dot_i16f15_reverse_slices` для `I16F15`) в `FirStage::step`, `FilterBankStage::step` и `SliceStage::step_into`.
+- [x] `StageFactory::build` переведён на непадающую сигнатуру; `unreachable!` убран из `reconfigure_atomic`.
+- [x] `Signal`: `argmax_signal` пропускает `NaN`; `max_signal`/`min_signal` инициализируются первым элементом (`±inf`); `CyclicShift::new` без переполнения при `n > isize::MAX`; `impl Signal for &mut S`.
+- [x] `SlidingSum::warmup()` -> `0`; `DelayLine::new` -> `unsafe fn`; `average_raw_div` -> единое округление к нулю и защита `count > i64::MAX`; `MapStage: PureStage` только для `F: Fn`.
+- [x] `ArgMax` и `argmax_slice` поддерживают `PartialOrd` (`f32`/`f64`) с пропуском `NaN`.
+- [x] `IntoState<State = ()>` для всех 14 чистых стадий в `primitives/`; трейт `Reset` для стадий и комбинаторов; `state_mut()` у `Delay1` и `Feedback`.
+- [x] `CircularSlidingSum`: `reset()`, `unsafe fn from_parts`, `unsafe fn new_zeroed`, убран публичный `buffer_mut()`.
+- [x] `CapVec`: `AsRef<[T]>`, `AsMut<[T]>`, `new_filled_full`, исправлен `# Safety` в `set_len` (`0..self.cap`) и `from_raw_parts` (`Send`/`Sync`); добавлен `ConstSliceRef<T>`.
+- [x] `SliceStage::step_into` возвращает `usize`; расширены реэкспорты `dsp_core`; `dsp-ffi` переведён на `pipe.into_state()`; исправлен `dsp_ffi.h` (`> threshold`, запрет побитового копирования).
+- [x] Регрессионные тесты `dsp-core/tests/epoch8_audit.rs` (8/8), полный `cargo test`, `verify_invariants.py`, C11-тест, `thumbv7em-none-eabihf` и `cargo doc -D warnings` пройдены.
+
+### Эпоха 8.1 — Исправления по повторному аудиту
+- [x] `FirDot` реализован для всех `fixed`-семейств (`FixedI16<FRAC>` через 64-битный `dot_i16_reverse_slices`, а также `FixedI8`, `FixedU8`, `FixedU16`, `FixedI32`, `FixedU32`, `FixedI64`, `FixedU64`).
+- [x] `FilterBankStage::fold_outputs` переведён на `T: FirDot` и `T::dot_circular` (согласован со `step`, `step_into` и `fold_outputs_i16f15`).
+- [x] `max_sequence` и `min_sequence` инициализируются первым элементом (корректная работа на `±inf`).
+- [x] `CyclicShift::sample` защищён от переполнения `usize` через `tail = n - self.shift`.
+- [x] `MapStage<F>: Reset` ограничен `F: Copy`; `CapVec::new_filled_full` ослаблен до `T: Clone`.
+- [x] `ConstSliceRef::from_raw_parts` безопасно обрабатывает `(NULL, 0)` через `NonNull::dangling()`.
+- [x] Добавлены `unsafe fn new_unchecked` в `FirStage` и `FilterBankStage`.
+- [x] В шапку `dsp-ffi/include/dsp_ffi.h` добавлен явный запрет побитового копирования структур с `DspCBuf2N`.
+- [x] Добавлены регрессионные тесты в `dsp-core/tests/epoch8_audit.rs` (`11/11`); все проверки пройдены.

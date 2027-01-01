@@ -8,5 +8,6 @@ pub mod mac;
 
 #[cfg(feature = "fixed")]
 pub use mac::{
-    dot_i16_reverse_slices, dot_i16f15_reverse_slices, dot_wide, dot_wide_reverse_slices,
+    average_raw_div, dot_i16_reverse_slices, dot_i16f15_reverse_slices, dot_wide,
+    dot_wide_reverse_slices,
 };

@@ -5,7 +5,7 @@
 //! состояние окна (`Circular` / `CircularBuffer`) + семейство линейных функционалов
 //! $\langle \text{window}, h_k \rangle_I$ без жёсткой привязки к `CBuf2N` или `fixed`.
 
-use crate::pipeline::{IntoState, PureStage, SliceStage, Stage};
+use crate::pipeline::{IntoState, PureStage, Reset, SliceStage, Stage};
 use algebras::{
     approx_abs, approx_add, approx_max, approx_meadow_div, approx_min, approx_mul, approx_sub,
     Abs, Add, ApproxOp, ApproxScalar, ApproxUnaryOp, Max, MeadowDiv, Min, Mul, Sub,
@@ -31,6 +31,8 @@ pub enum FilterError {
     InsufficientCoeffs,
     /// Ёмкость сигнального буфера меньше длины фильтра `L`.
     InsufficientSignal,
+    /// Некорректная геометрия банка фильтров (`K == 0` или `L == 0`).
+    InvalidGeometry,
 }
 
 #[cfg(feature = "error-text")]
@@ -39,6 +41,7 @@ impl core::fmt::Display for FilterError {
         match self {
             Self::InsufficientCoeffs => f.write_str("FilterBankStage: coeffs_len < K * L"),
             Self::InsufficientSignal => f.write_str("FilterBankStage: signal buffer len < L"),
+            Self::InvalidGeometry => f.write_str("FilterBankStage: K and L must be >= 1"),
         }
     }
 }
@@ -243,7 +246,13 @@ where
     S: Collection<Item = T> + ?Sized,
     T: ApproxOp<Max>,
 {
-    seq.fold(T::min_value(), |acc, &x| approx_max(acc, x))
+    seq.fold(None, |acc: Option<T>, &x| {
+        Some(match acc {
+            None => x,
+            Some(prev) => approx_max(prev, x),
+        })
+    })
+    .unwrap_or_else(T::min_value)
 }
 
 /// Минимум по произвольной коллекции (на пустой коллекции возвращает `T::max_value()`).
@@ -253,7 +262,13 @@ where
     S: Collection<Item = T> + ?Sized,
     T: ApproxOp<Min>,
 {
-    seq.fold(T::max_value(), |acc, &x| approx_min(acc, x))
+    seq.fold(None, |acc: Option<T>, &x| {
+        Some(match acc {
+            None => x,
+            Some(prev) => approx_min(prev, x),
+        })
+    })
+    .unwrap_or_else(T::max_value)
 }
 
 // =============================================================================
@@ -291,6 +306,89 @@ where
     acc
 }
 
+/// Стратегия скалярного произведения для [`FirStage`] и [`FilterBankStage`].
+///
+/// Для `fixed::I16F15` использует 64-битный аккумулятор (`dot_i16f15_reverse_slices`)
+/// с однократным сдвигом и насыщением в эпилоге, устраняя ложное клиппирование и
+/// обнуление малых сигналов.
+pub trait FirDot: ApproxOp<Add> + ApproxOp<Mul> {
+    /// Вычисляет свёртку двух хронологических сегментов кольца `older`, `newer`
+    /// и среза коэффициентов `coeffs` (`coeffs[0]` соответствует самому свежему отсчёту).
+    fn dot_circular(older: &[Self], newer: &[Self], coeffs: &[Self]) -> Self;
+}
+
+impl FirDot for f32 {
+    #[inline]
+    fn dot_circular(older: &[Self], newer: &[Self], coeffs: &[Self]) -> Self {
+        dot_circular_slices(older, newer, coeffs)
+    }
+}
+
+impl FirDot for f64 {
+    #[inline]
+    fn dot_circular(older: &[Self], newer: &[Self], coeffs: &[Self]) -> Self {
+        dot_circular_slices(older, newer, coeffs)
+    }
+}
+
+impl FirDot for i32 {
+    #[inline]
+    fn dot_circular(older: &[Self], newer: &[Self], coeffs: &[Self]) -> Self {
+        dot_circular_slices(older, newer, coeffs)
+    }
+}
+
+#[cfg(feature = "fixed")]
+impl<const FRAC: u32> FirDot for fixed::FixedI16<FRAC> {
+    #[inline]
+    fn dot_circular(older: &[Self], newer: &[Self], coeffs: &[Self]) -> Self {
+        const {
+            assert!(core::mem::size_of::<fixed::FixedI16<FRAC>>() == core::mem::size_of::<i16>());
+            assert!(core::mem::align_of::<fixed::FixedI16<FRAC>>() == core::mem::align_of::<i16>());
+        }
+        // SAFETY: FixedI16<FRAC> помечен #[repr(transparent)] над i16.
+        let (older_raw, newer_raw, coeffs_raw) = unsafe {
+            (
+                core::slice::from_raw_parts(older.as_ptr().cast::<i16>(), older.len()),
+                core::slice::from_raw_parts(newer.as_ptr().cast::<i16>(), newer.len()),
+                core::slice::from_raw_parts(coeffs.as_ptr().cast::<i16>(), coeffs.len()),
+            )
+        };
+        fixed::FixedI16::from_bits(crate::operations::dot_i16_reverse_slices(
+            older_raw,
+            newer_raw,
+            coeffs_raw,
+            FRAC,
+        ))
+    }
+}
+
+#[cfg(feature = "fixed")]
+macro_rules! impl_fir_dot_fixed_generic {
+    ($($ty:ident),+ $(,)?) => {
+        $(
+            #[cfg(feature = "fixed")]
+            impl<const FRAC: u32> FirDot for fixed::$ty<FRAC> {
+                #[inline]
+                fn dot_circular(older: &[Self], newer: &[Self], coeffs: &[Self]) -> Self {
+                    dot_circular_slices(older, newer, coeffs)
+                }
+            }
+        )+
+    };
+}
+
+#[cfg(feature = "fixed")]
+impl_fir_dot_fixed_generic!(
+    FixedI8,
+    FixedU8,
+    FixedU16,
+    FixedI32,
+    FixedU32,
+    FixedI64,
+    FixedU64,
+);
+
 /// Стадия КИХ-фильтра: состояние окна `B: CircularBuffer` + линейный функционал $\langle \cdot, h \rangle_I$.
 /// # Параметры шаблона
 /// - `T` — тип отсчёта и коэффициентов фильтра.
@@ -321,6 +419,19 @@ where
         })
     }
 
+    /// Создаёт [`FirStage`] без повторной проверки длин буфера и коэффициентов.
+    ///
+    /// # Safety
+    /// Вызывающий обязан гарантировать `signal.len() >= coeffs.as_ref().len()`.
+    #[inline(always)]
+    pub const unsafe fn new_unchecked(coeffs: C, signal: B) -> Self {
+        Self {
+            coeffs,
+            signal,
+            _marker: PhantomData,
+        }
+    }
+
     #[inline(always)]
     /// Возвращает срез коэффициентов фильтра `h[0..L]`.
     pub fn coeffs(&self) -> &[T] {
@@ -349,11 +460,25 @@ impl<T, C, B> IntoState for FirStage<T, C, B> {
     }
 }
 
+impl<T, C, B> Reset for FirStage<T, C, B>
+where
+    B: CircularBuffer<Item = T>,
+    T: ApproxScalar,
+{
+    #[inline]
+    fn reset(&mut self) {
+        let n = self.signal.len();
+        for _ in 0..n {
+            let _ = self.signal.push_sample(T::zero());
+        }
+    }
+}
+
 impl<T, C, B> Stage<T> for FirStage<T, C, B>
 where
     C: AsRef<[T]>,
     B: CircularBuffer<Item = T>,
-    T: ApproxOp<Add> + ApproxOp<Mul>,
+    T: FirDot,
 {
     type Out = T;
 
@@ -361,7 +486,7 @@ where
     fn step(&mut self, input: T) -> T {
         let _ = self.signal.push_sample(input);
         let (older, newer) = self.signal.as_slices();
-        dot_circular_slices(older, newer, self.coeffs.as_ref())
+        T::dot_circular(older, newer, self.coeffs.as_ref())
     }
 
     #[inline(always)]
@@ -396,6 +521,9 @@ where
     /// Холодный конструктор: проверяет `coeffs.len() >= K * L` и `signal.len() >= L` один раз.
     #[inline]
     pub fn try_new(coeffs: C, signal: B) -> Result<Self, FilterError> {
+        if K == 0 || L == 0 {
+            return Err(FilterError::InvalidGeometry);
+        }
         let required = K.checked_mul(L).ok_or(FilterError::InsufficientCoeffs)?;
         if coeffs.as_ref().len() < required {
             return Err(FilterError::InsufficientCoeffs);
@@ -408,6 +536,20 @@ where
             signal,
             _marker: PhantomData,
         })
+    }
+
+    /// Создаёт [`FilterBankStage`] без повторной проверки геометрии и длин буферов.
+    ///
+    /// # Safety
+    /// Вызывающий обязан гарантировать `K >= 1`, `L >= 1`, `coeffs.as_ref().len() >= K * L`
+    /// и `signal.len() >= L`.
+    #[inline(always)]
+    pub const unsafe fn new_unchecked(coeffs: C, signal: B) -> Self {
+        Self {
+            coeffs,
+            signal,
+            _marker: PhantomData,
+        }
     }
 
     #[inline(always)]
@@ -437,19 +579,22 @@ where
         &mut self.signal
     }
 
-    /// Потоковый обход всех `K` каналов поверх `algebras::ApproxOp<Add> + ApproxOp<Mul>`
-    /// без материализации `[T; K]`.
+    /// Потоковый обход всех `K` каналов поверх [`FirDot`] без материализации `[T; K]`.
+    ///
+    /// Для `fixed::FixedI16<FRAC>` (включая `I16F15`) использует 64-битный MAC,
+    /// полностью согласованный с [`Stage::step`], [`SliceStage::step_into`] и
+    /// [`Self::fold_outputs_i16f15`].
     #[inline]
     pub fn fold_outputs<A>(&mut self, input: T, init: A, mut f: impl FnMut(A, usize, T) -> A) -> A
     where
-        T: ApproxOp<Add> + ApproxOp<Mul>,
+        T: FirDot,
     {
         let _ = self.signal.push_sample(input);
         let (older, newer) = self.signal.as_slices();
         let all = self.coeffs.as_ref();
         let mut acc = init;
         for (k, ch) in all.chunks_exact(L).take(K).enumerate() {
-            let y = dot_circular_slices(older, newer, ch);
+            let y = T::dot_circular(older, newer, ch);
             acc = f(acc, k, y);
         }
         acc
@@ -515,11 +660,25 @@ impl<T, C, B, const K: usize, const L: usize> IntoState for FilterBankStage<T, C
     }
 }
 
+impl<T, C, B, const K: usize, const L: usize> Reset for FilterBankStage<T, C, B, K, L>
+where
+    B: CircularBuffer<Item = T>,
+    T: ApproxScalar,
+{
+    #[inline]
+    fn reset(&mut self) {
+        let n = self.signal.len();
+        for _ in 0..n {
+            let _ = self.signal.push_sample(T::zero());
+        }
+    }
+}
+
 impl<T, C, B, const K: usize, const L: usize> Stage<T> for FilterBankStage<T, C, B, K, L>
 where
     C: AsRef<[T]>,
     B: CircularBuffer<Item = T>,
-    T: ApproxOp<Add> + ApproxOp<Mul>,
+    T: FirDot,
 {
     type Out = [T; K];
 
@@ -533,7 +692,7 @@ where
         let mut k = 0usize;
         while k < K {
             let start = k * L;
-            out[k] = dot_circular_slices(older, newer, &all[start..start + L]);
+            out[k] = T::dot_circular(older, newer, &all[start..start + L]);
             k += 1;
         }
         out
@@ -549,10 +708,10 @@ impl<T, C, B, const K: usize, const L: usize> SliceStage<T, T> for FilterBankSta
 where
     C: AsRef<[T]>,
     B: CircularBuffer<Item = T>,
-    T: ApproxOp<Add> + ApproxOp<Mul>,
+    T: FirDot,
 {
     #[inline]
-    fn step_into(&mut self, input: T, output: &mut [T]) {
+    fn step_into(&mut self, input: T, output: &mut [T]) -> usize {
         let _ = self.signal.push_sample(input);
         let (older, newer) = self.signal.as_slices();
         let all = self.coeffs.as_ref();
@@ -560,11 +719,61 @@ where
         let mut k = 0usize;
         while k < count {
             let start = k * L;
-            output[k] = dot_circular_slices(older, newer, &all[start..start + L]);
+            output[k] = T::dot_circular(older, newer, &all[start..start + L]);
             k += 1;
         }
+        count
     }
 }
+
+impl<T> IntoState for ConstThreshold<T> {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+impl<T> Reset for ConstThreshold<T> {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
+
+impl<T> IntoState for SignalGain<T> {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+impl<T> Reset for SignalGain<T> {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
+
+macro_rules! impl_unit_stage_lifecycle {
+    ($($ty:ident),+ $(,)?) => {
+        $(
+            impl IntoState for $ty {
+                type State = ();
+
+                #[inline(always)]
+                fn into_state(self) {}
+            }
+            impl Reset for $ty {
+                #[inline(always)]
+                fn reset(&mut self) {}
+            }
+        )+
+    };
+}
+
+impl_unit_stage_lifecycle!(
+    AdaptiveThreshold,
+    ThresholdIndicatorStage,
+    SignalAdd,
+    SignalSub,
+    SignalMul,
+    SignalMeadowDiv,
+    SignalAbs,
+);
 
 #[cfg(test)]
 mod tests {

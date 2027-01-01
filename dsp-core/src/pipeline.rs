@@ -18,7 +18,7 @@ use basic_abstracts::predicate::{Predicate, Validated};
 // Базовые трейты стадий, состояния и валидируемого конструирования
 // =============================================================================
 
-/// Тотальный потоковый процесс $A \leadsto B$ (разделы 4.1, 5.1, 5.4 денотации).
+/// Тотальный потоковый процесс $A \leadsto B$.
 ///
 /// Горячий метод [`Stage::step`] выполняется без `Option`/`Result` и без паник;
 /// число шагов прогрева [`Stage::warmup`] задаёт горизонт $w_F(c)$, после которого
@@ -46,11 +46,19 @@ pub trait PureStage<In>: Stage<In> {}
 /// - `In` — тип входного отсчёта.
 /// - `T` — тип элемента выходного среза.
 pub trait SliceStage<In, T> {
-    /// Выполняет один шаг обработки, заполняя `output`.
-    fn step_into(&mut self, input: In, output: &mut [T]);
+    /// Выполняет один шаг обработки, заполняя `output` (не более `min(K, output.len())` элементов),
+    /// и возвращает количество фактически записанных элементов.
+    fn step_into(&mut self, input: In, output: &mut [T]) -> usize;
 }
 
-/// Разборка замкнутого экземпляра (раздел 5.3 денотации): прекращает работу экземпляра
+/// Сброс внутреннего состояния стадии или конвейера к начальному нулевому состоянию
+/// без освобождения или переаллокации буферов.
+pub trait Reset {
+    /// Сбрасывает накопленное состояние к начальному.
+    fn reset(&mut self);
+}
+
+/// Разборка замкнутого экземпляра: прекращает работу экземпляра
 /// и возвращает владение внутренним хранилищем состояния $Q$ вызывающей стороне.
 pub trait IntoState {
     /// Тип внутреннего состояния, извлекаемого из стадии.
@@ -60,7 +68,7 @@ pub trait IntoState {
     fn into_state(self) -> Self::State;
 }
 
-/// Чистое тело обратной связи $p : A \times Q \to B \times Q$ (раздел 5.1 денотации).
+/// Чистое тело обратной связи $p : A \times Q \to B \times Q$.
 ///
 /// Принимает `&mut Q`, чтобы избегать копирования буферов в `#![no_std]`.
 /// # Параметры шаблона
@@ -74,7 +82,7 @@ pub trait FeedbackBody<In, Q> {
     fn eval(&mut self, input: In, state: &mut Q) -> Self::Out;
 }
 
-/// Замыкание обратной связью $\circlearrowleft_Q(p, q_0) : A \leadsto B$ (разделы 5.1–5.3).
+/// Замыкание обратной связью $\circlearrowleft_Q(p, q_0) : A \leadsto B$.
 ///
 /// Изолирует состояние `Q` внутри экземпляра на время работы и возвращает его
 /// при разборке через [`IntoState::into_state`].
@@ -111,6 +119,12 @@ impl<Body, Q> Feedback<Body, Q> {
         &self.state
     }
 
+    /// Изменяемая ссылка на текущее состояние (для холодного сброса или инспекции).
+    #[inline(always)]
+    pub fn state_mut(&mut self) -> &mut Q {
+        &mut self.state
+    }
+
     /// Полная разборка на `(body, state)`.
     #[inline(always)]
     pub fn into_parts(self) -> (Body, Q) {
@@ -141,12 +155,19 @@ impl<Body, Q> IntoState for Feedback<Body, Q> {
     }
 }
 
+impl<Body, Q: Default> Reset for Feedback<Body, Q> {
+    #[inline(always)]
+    fn reset(&mut self) {
+        self.state = Q::default();
+    }
+}
+
 // =============================================================================
-// Валидация конфигураций и атомарная реконфигурация (разделы 4.5, 5.3, 5.4)
+// Валидация конфигураций и атомарная реконфигурация
 // =============================================================================
 
 /// Стадия с отделённым пространством сырых параметров `RawConfig` и предикатом
-/// допустимости `Pred` из `basic-abstracts` (раздел 4.5 денотации).
+/// допустимости `Pred` из `basic-abstracts`.
 pub trait Configurable {
     /// Тип сырой (невалидированной) конфигурации.
     type RawConfig;
@@ -160,7 +181,7 @@ pub trait Configurable {
 }
 
 /// Фабрика замкнутой стадии в каррированной форме $C \to (Q \to (A \leadsto B))$
-/// (раздел 5.3 денотации): одну валидированную конфигурацию `&Validated<...>`
+///: одну валидированную конфигурацию `&Validated<...>`
 /// можно многократно замыкать на независимых хранилищах `Q`.
 pub trait StageFactory<Q>: Configurable {
     /// Тип сконструированной стадии с состоянием `Q`.
@@ -175,20 +196,20 @@ pub trait StageFactory<Q>: Configurable {
         Ok(())
     }
 
-    /// Построение готового тотального экземпляра из валидированной конфигурации и хранилища.
-    fn build(
-        config: &Validated<Self::RawConfig, Self::Pred>,
-        state: Q,
-    ) -> Result<Self::Built, Self::Error>;
+    /// Непадающее построение готового экземпляра из валидированной конфигурации и хранилища.
+    ///
+    /// Все проверки совместимости конфигурации и хранилища выполняются заранее в [`Self::check_state`],
+    /// что гарантирует атомарный откат в [`reconfigure_atomic`] без паник.
+    fn build(config: &Validated<Self::RawConfig, Self::Pred>, state: Q) -> Self::Built;
 }
 
-/// Атомарная реконфигурация работающего экземпляра (раздел 5.4 денотации).
+/// Атомарная реконфигурация работающего экземпляра.
 ///
 /// 1. Сначала валидируется новый сырой параметр `raw` и его совместимость с текущим
 ///    хранилищем `Q` (через `state_ref`). При ошибке возвращается `Err((stage, err))` —
 ///    исходный экземпляр, его конфигурация и состояние не затронуты.
 /// 2. При успехе старый экземпляр разбирается (`into_state`), хранилище `Q` передаётся
-///    в `F::build`, формируя новый экземпляр с обновлённым `warmup()`.
+///    в непадающий `F::build`, формируя новый экземпляр с обновлённым `warmup()`.
 #[inline]
 pub fn reconfigure_atomic<F, Q>(
     stage: F::Built,
@@ -206,14 +227,11 @@ where
         return Err((stage, e));
     }
     let state = stage.into_state();
-    match F::build(&valid, state) {
-        Ok(new_stage) => Ok(new_stage),
-        Err(_) => unreachable!("check_state succeeded prior to build"),
-    }
+    Ok(F::build(&valid, state))
 }
 
 // =============================================================================
-// Комбинаторы композиции и маршрутизации (разделы 4.3–4.5, 5.2)
+// Комбинаторы композиции и маршрутизации
 // =============================================================================
 
 /// Тождественная стадия $\mathrm{id}_A : A \to A$ (`warmup = 0`).
@@ -235,8 +253,12 @@ impl IntoState for Id {
     #[inline(always)]
     fn into_state(self) -> () {}
 }
+impl Reset for Id {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
 
-/// Последовательное соединение $S_1 \triangleright S_2$ (разделы 4.3, 5.2, 5.4).
+/// Последовательное соединение $S_1 \triangleright S_2$.
 ///
 /// Прогрев: $w_{S_1 \triangleright S_2} = w_{S_1} + w_{S_2}$.
 /// Разборка: `(S1::State, S2::State)`.
@@ -300,8 +322,15 @@ impl<S1: IntoState, S2: IntoState> IntoState for Chain<S1, S2> {
     }
 }
 
+impl<S1: Reset, S2: Reset> Reset for Chain<S1, S2> {
+    #[inline(always)]
+    fn reset(&mut self) {
+        self.first.reset();
+        self.second.reset();
+    }
+}
+
 /// Параллельное соединение $S_1 \parallel S_2 : (A_1 \times A_2) \leadsto (B_1 \times B_2)$
-/// (разделы 4.4, 5.2, 5.4).
 ///
 /// Прогрев: $w_{S_1 \parallel S_2} = \max(w_{S_1}, w_{S_2})$.
 /// Разборка: `(S1::State, S2::State)`.
@@ -360,7 +389,15 @@ impl<S1: IntoState, S2: IntoState> IntoState for Parallel<S1, S2> {
     }
 }
 
-/// Разветвление $\Delta_A : A \to A \times A$ (`x -> (x, x)`, раздел 4.5).
+impl<S1: Reset, S2: Reset> Reset for Parallel<S1, S2> {
+    #[inline(always)]
+    fn reset(&mut self) {
+        self.left.reset();
+        self.right.reset();
+    }
+}
+
+/// Разветвление $\Delta_A : A \to A \times A$ (`x -> (x, x)`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Fork;
 
@@ -379,8 +416,12 @@ impl IntoState for Fork {
     #[inline(always)]
     fn into_state(self) -> () {}
 }
+impl Reset for Fork {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
 
-/// Перестановка $\mathrm{swap}_{A, B} : A \times B \to B \times A$ (раздел 4.5).
+/// Перестановка $\mathrm{swap}_{A, B} : A \times B \to B \times A$.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Swap;
 
@@ -399,8 +440,12 @@ impl IntoState for Swap {
     #[inline(always)]
     fn into_state(self) -> () {}
 }
+impl Reset for Swap {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
 
-/// Первая проекция $\pi_1 : A \times B \to A$ (раздел 4.5).
+/// Первая проекция $\pi_1 : A \times B \to A$.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Fst;
 
@@ -419,8 +464,12 @@ impl IntoState for Fst {
     #[inline(always)]
     fn into_state(self) -> () {}
 }
+impl Reset for Fst {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
 
-/// Вторая проекция $\pi_2 : A \times B \to B$ (раздел 4.5).
+/// Вторая проекция $\pi_2 : A \times B \to B$.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Snd;
 
@@ -439,8 +488,12 @@ impl IntoState for Snd {
     #[inline(always)]
     fn into_state(self) -> () {}
 }
+impl Reset for Snd {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
 
-/// Поточечное преобразование значений $f \circ s$ (раздел 1.3 денотации).
+/// Поточечное преобразование значений $f \circ s$.
 #[derive(Debug, Clone, Copy)]
 pub struct MapStage<F> {
     f: F,
@@ -462,12 +515,16 @@ impl<In, Out, F: FnMut(In) -> Out> Stage<In> for MapStage<F> {
         (self.f)(input)
     }
 }
-impl<In, Out, F: FnMut(In) -> Out> PureStage<In> for MapStage<F> {}
+impl<In, Out, F: Fn(In) -> Out> PureStage<In> for MapStage<F> {}
 impl<F> IntoState for MapStage<F> {
     type State = ();
 
     #[inline(always)]
     fn into_state(self) -> () {}
+}
+impl<F: Copy> Reset for MapStage<F> {
+    #[inline(always)]
+    fn reset(&mut self) {}
 }
 
 // =============================================================================
@@ -542,7 +599,7 @@ impl<S> Pipeline<S> {
         self.then(MapStage::new(f))
     }
 
-    /// Спуск промежуточного сигнала на выход (типовая схема 1, раздел 4.5):
+    /// Спуск промежуточного сигнала на выход:
     /// $S \triangleright \Delta \triangleright (\mathrm{id} \parallel \text{branch})$.
     #[inline(always)]
     pub fn tap<B>(self, branch: B) -> Pipeline<Chain<S, Chain<Fork, Parallel<Id, B>>>> {
@@ -556,7 +613,7 @@ impl<S> Pipeline<S> {
         self.then(Chain::new(Fork, Parallel::new(left, right)))
     }
 
-    /// Схема «разветвление — параллельная обработка — слияние» (типовая схема 2, раздел 4.5):
+    /// Схема «разветвление — параллельная обработка — слияние»:
     /// $S \triangleright \Delta \triangleright (L \parallel R) \triangleright M$.
     #[inline(always)]
     pub fn fan_out_merge<L, R, M>(
@@ -600,6 +657,13 @@ impl<S: IntoState> IntoState for Pipeline<S> {
     }
 }
 
+impl<S: Reset> Reset for Pipeline<S> {
+    #[inline(always)]
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+}
+
 // =============================================================================
 // Тесты законов алгебры стадий (главы 4–5 DSP_structs_denot)
 // =============================================================================
@@ -636,7 +700,7 @@ mod tests {
         fn into_state(self) {}
     }
 
-    /// Задержка на 1 шаг через Feedback (раздел 5.2 денотации).
+    /// Задержка на 1 шаг через Feedback.
     struct UnitDelayBody;
     impl FeedbackBody<i32, i32> for UnitDelayBody {
         type Out = i32;
@@ -647,7 +711,7 @@ mod tests {
         }
     }
 
-    /// Накопитель суммы через Feedback (раздел 5.2 денотации).
+    /// Накопитель суммы через Feedback.
     struct AccBody;
     impl FeedbackBody<i32, i32> for AccBody {
         type Out = i32;
@@ -791,16 +855,16 @@ mod tests {
             fn build(
                 config: &Validated<i32, PositiveGainPred>,
                 state: usize,
-            ) -> Result<StatefulGain, &'static str> {
-                Ok(StatefulGain {
+            ) -> StatefulGain {
+                StatefulGain {
                     gain: *config.as_ref(),
                     calls: state,
-                })
+                }
             }
         }
 
         let cfg = GainFactory::validate(3).unwrap();
-        let mut s = GainFactory::build(&cfg, 0).unwrap();
+        let mut s = GainFactory::build(&cfg, 0);
         assert_eq!(s.step(4), 12);
 
         // Ошибочная реконфигурация не разрушает старый экземпляр и не теряет состояние

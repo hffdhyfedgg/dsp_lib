@@ -9,7 +9,7 @@
 //! - [`ApproxEnergy`] / [`ApproxEnergyBank`] — универсальные стадии энергии поверх `algebras::ApproxOp<Mul>`.
 //! - [`Energy`] / [`EnergyBank`] (под `feature = "fixed"`) — квадрат через `fixed::Square`.
 
-use crate::pipeline::{IntoState, PureStage, Stage};
+use crate::pipeline::{IntoState, PureStage, Reset, Stage};
 use algebras::{approx_mul, AbelianGroup, Add, ApproxOp, Mul};
 use collections_traits::{Circular, Overwrite};
 use core::num::{NonZeroUsize, Wrapping};
@@ -124,6 +124,13 @@ impl<Acc> IntoState for SlidingSum<Acc> {
     }
 }
 
+impl<Acc: AbelianGroup<Add> + Copy> Reset for SlidingSum<Acc> {
+    #[inline(always)]
+    fn reset(&mut self) {
+        self.acc = Acc::identity();
+    }
+}
+
 impl<Acc> Stage<(Acc, Acc)> for SlidingSum<Acc>
 where
     Acc: AbelianGroup<Add> + Copy,
@@ -135,9 +142,12 @@ where
         self.update(input.0, input.1)
     }
 
+    /// `SlidingSum` является дифференциальным интегратором (`acc += in - out`) и не теряет
+    /// начальное состояние `acc`; накопление окна обеспечивается внешней линией задержки
+    /// (`DelayFull`), поэтому собственный горизонт прогрева стадии равен `0`.
     #[inline(always)]
     fn warmup(&self) -> usize {
-        self.window.get().saturating_sub(1)
+        0
     }
 }
 
@@ -166,12 +176,34 @@ where
         Self { acc, buf }
     }
 
-    /// Создаёт скользящую сумму поверх буфера, гарантированно заполненного нейтральным элементом.
+    /// Создаёт скользящую сумму поверх буфера, заполненного нейтральным элементом `Acc::identity()`.
+    ///
+    /// # Safety
+    /// Вызывающий обязан гарантировать, что все элементы `buf` равны `Acc::identity()`
+    /// (иначе кэшированный аккумулятор `acc` будет смещён на `-sum(buf)`).
     #[inline]
-    pub fn new_zeroed(buf: B) -> Self {
+    pub unsafe fn new_zeroed(buf: B) -> Self {
         Self {
             acc: Acc::identity(),
             buf,
+        }
+    }
+
+    /// Восстанавливает скользящую сумму за $O(1)$ из пары `(buf, acc)` без повторного обхода буфера.
+    ///
+    /// # Safety
+    /// Вызывающий обязан гарантировать инвариант `acc == buf.fold(Acc::identity(), |s, &x| s.op(x))`.
+    #[inline(always)]
+    pub const unsafe fn from_parts(buf: B, acc: Acc) -> Self {
+        Self { acc, buf }
+    }
+
+    /// Сбрасывает аккумулятор в `Acc::identity()` и заполняет внутренний буфер нейтральным элементом.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.acc = Acc::identity();
+        for _ in 0..self.buf.len() {
+            let _ = self.buf.overwrite(Acc::identity());
         }
     }
 
@@ -186,11 +218,16 @@ where
     pub const fn buffer(&self) -> &B {
         &self.buf
     }
+}
 
-    #[inline(always)]
-    /// Возвращает изменяемую ссылку на внутренний кольцевой буфер.
-    pub fn buffer_mut(&mut self) -> &mut B {
-        &mut self.buf
+impl<B, Acc> Reset for CircularSlidingSum<B, Acc>
+where
+    Acc: AbelianGroup<Add> + Copy,
+    B: Circular<Item = Acc> + Overwrite,
+{
+    #[inline]
+    fn reset(&mut self) {
+        CircularSlidingSum::reset(self);
     }
 }
 
@@ -283,6 +320,13 @@ impl<const N: usize, Acc> IntoState for SlidingWindowSum<N, Acc> {
     #[inline(always)]
     fn into_state(self) -> Self::State {
         self.history
+    }
+}
+
+impl<const N: usize, Acc: AbelianGroup<Add> + Copy> Reset for SlidingWindowSum<N, Acc> {
+    #[inline]
+    fn reset(&mut self) {
+        *self = Self::new();
     }
 }
 
@@ -403,6 +447,66 @@ where
     T: Square + Copy,
     T::Output: Copy + Default,
 {
+}
+
+impl IntoState for ApproxEnergy {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+
+impl Reset for ApproxEnergy {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
+
+impl IntoState for ApproxEnergyBank {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+
+impl Reset for ApproxEnergyBank {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
+
+#[cfg(feature = "fixed")]
+impl IntoState for Energy {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+
+#[cfg(feature = "fixed")]
+impl Reset for Energy {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
+
+#[cfg(feature = "fixed")]
+impl IntoState for EnergyBank {
+    type State = ();
+
+    #[inline(always)]
+    fn into_state(self) {}
+}
+
+#[cfg(feature = "fixed")]
+impl Reset for EnergyBank {
+    #[inline(always)]
+    fn reset(&mut self) {}
+}
+
+/// Эргономичный переходник из энергии `fixed::U32F30` в аддитивную группу [`ModU64`]
+/// для подачи в [`SlidingSum`] / [`CircularSlidingSum`].
+#[cfg(feature = "fixed")]
+#[inline(always)]
+pub fn u32f30_to_mod_u64(x: fixed::U32F30) -> ModU64 {
+    core::num::Wrapping(u64::from(x.to_bits()))
 }
 
 #[cfg(test)]

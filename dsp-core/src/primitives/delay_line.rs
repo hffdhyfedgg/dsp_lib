@@ -6,7 +6,7 @@
 //! - [`DelayLine`] — задержка на $0 \le d < \mathrm{len}(B)$ отсчётов поверх `Circular + Overwrite`
 //!   (без привязки к `CircularBuffer` и `as_slices`).
 
-use crate::pipeline::{IntoState, Stage};
+use crate::pipeline::{IntoState, Reset, Stage};
 use collections_traits::{Circular, Overwrite};
 
 /// Ошибка холодного конструирования [`DelayLine`].
@@ -45,6 +45,19 @@ impl<T> Delay1<T> {
     /// Возвращает ссылку на текущее сохранённое значение задержки.
     pub const fn state(&self) -> &T {
         &self.state
+    }
+
+    #[inline(always)]
+    /// Возвращает изменяемую ссылку на текущее сохранённое значение задержки.
+    pub fn state_mut(&mut self) -> &mut T {
+        &mut self.state
+    }
+}
+
+impl<T: Default> Reset for Delay1<T> {
+    #[inline(always)]
+    fn reset(&mut self) {
+        self.state = T::default();
     }
 }
 
@@ -110,6 +123,18 @@ impl<B> IntoState for DelayFull<B> {
     }
 }
 
+impl<B: Circular + Overwrite> Reset for DelayFull<B>
+where
+    B::Item: Default,
+{
+    #[inline]
+    fn reset(&mut self) {
+        for _ in 0..self.buf.len() {
+            let _ = self.buf.overwrite(B::Item::default());
+        }
+    }
+}
+
 impl<B: Circular + Overwrite> Stage<B::Item> for DelayFull<B>
 where
     B::Item: Sized,
@@ -154,10 +179,12 @@ where
 
     /// Создаёт линию задержки без runtime-проверки.
     ///
-    /// Контракт: вызывающий гарантирует `delay < buf.len()` (иначе `circular_at` обернётся по модулю `len`).
-    /// Для однократной проверки используйте [`DelayLine::try_new`].
+    /// # Safety
+    /// Вызывающий обязан гарантировать `delay < buf.len()` (иначе `circular_at` обернётся по
+    /// модулю `len`, и фактическая задержка разойдётся с [`Stage::warmup`]).
+    /// Для безопасного конструирования с однократной проверкой используйте [`DelayLine::try_new`].
     #[inline(always)]
-    pub const fn new(buf: B, delay: usize) -> Self {
+    pub const unsafe fn new(buf: B, delay: usize) -> Self {
         Self { buf, delay }
     }
 
@@ -186,6 +213,18 @@ impl<B> IntoState for DelayLine<B> {
     #[inline(always)]
     fn into_state(self) -> B {
         self.buf
+    }
+}
+
+impl<B: Circular + Overwrite> Reset for DelayLine<B>
+where
+    B::Item: Default,
+{
+    #[inline]
+    fn reset(&mut self) {
+        for _ in 0..self.buf.len() {
+            let _ = self.buf.overwrite(B::Item::default());
+        }
     }
 }
 

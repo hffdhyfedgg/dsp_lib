@@ -70,6 +70,20 @@ pub trait Signal {
     fn sample(&self, index: usize) -> Self::Value;
 }
 
+impl<S: Signal + ?Sized> Signal for &mut S {
+    type Value = S::Value;
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        (**self).len()
+    }
+
+    #[inline(always)]
+    fn sample(&self, i: usize) -> Self::Value {
+        (**self).sample(i)
+    }
+}
+
 impl<S: Signal + ?Sized> Signal for &S {
     type Value = S::Value;
 
@@ -713,8 +727,11 @@ impl<S: Signal> CyclicShift<S> {
         let n = signal.len();
         let shift = if n == 0 {
             0
+        } else if k >= 0 {
+            (k as usize) % n
         } else {
-            k.rem_euclid(n as isize) as usize
+            let rem = k.unsigned_abs() % n;
+            if rem == 0 { 0 } else { n - rem }
         };
         Self { signal, shift }
     }
@@ -731,10 +748,12 @@ impl<S: Signal> Signal for CyclicShift<S> {
     #[inline(always)]
     fn sample(&self, index: usize) -> Self::Value {
         let n = self.signal.len();
-        let mut shifted = index + self.shift;
-        if shifted >= n {
-            shifted -= n;
-        }
+        let tail = n - self.shift;
+        let shifted = if index >= tail {
+            index - tail
+        } else {
+            index + self.shift
+        };
         self.signal.sample(shifted)
     }
 }
@@ -869,8 +888,11 @@ where
     S: Signal + ?Sized,
     S::Value: ApproxOp<Max>,
 {
-    let mut acc = S::Value::min_value();
-    let mut i = 0;
+    if signal.is_empty() {
+        return S::Value::min_value();
+    }
+    let mut acc = signal.sample(0);
+    let mut i = 1;
     while i < signal.len() {
         acc = approx_max(acc, signal.sample(i));
         i += 1;
@@ -885,8 +907,11 @@ where
     S: Signal + ?Sized,
     S::Value: ApproxOp<Min>,
 {
-    let mut acc = S::Value::max_value();
-    let mut i = 0;
+    if signal.is_empty() {
+        return S::Value::max_value();
+    }
+    let mut acc = signal.sample(0);
+    let mut i = 1;
     while i < signal.len() {
         acc = approx_min(acc, signal.sample(i));
         i += 1;
@@ -895,20 +920,31 @@ where
 }
 
 /// Индекс максимума сигнала (строгое `>`, при равенстве побеждает наименьший индекс).
-/// Для пустого сигнала возвращает `0`.
+///
+/// Значения, не сравнимые сами с собой (`NaN`), пропускаются.
+/// Для пустого сигнала или полностью состоящего из `NaN` возвращает `0`.
 #[inline]
 pub fn argmax_signal<S>(signal: &S) -> usize
 where
     S: Signal + ?Sized,
     S::Value: PartialOrd,
 {
-    if signal.is_empty() {
-        return 0;
-    }
-    let mut best_idx = 0usize;
-    let mut best_val = signal.sample(0);
-    let mut i = 1usize;
-    while i < signal.len() {
+    let n = signal.len();
+    let mut i = 0usize;
+    let mut best_idx;
+    let mut best_val = loop {
+        if i >= n {
+            return 0;
+        }
+        let v = signal.sample(i);
+        if v == v {
+            best_idx = i;
+            break v;
+        }
+        i += 1;
+    };
+    i += 1;
+    while i < n {
         let v = signal.sample(i);
         if v > best_val {
             best_val = v;

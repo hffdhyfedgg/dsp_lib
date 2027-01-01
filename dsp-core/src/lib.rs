@@ -35,7 +35,7 @@ pub mod pipeline;
 pub mod primitives;
 pub mod signal;
 
-pub use capvec::{CapVec, Error as CapVecError};
+pub use capvec::{CapVec, ConstSliceRef, Error as CapVecError};
 
 #[cfg(feature = "fixed")]
 pub use operations::{
@@ -44,12 +44,14 @@ pub use operations::{
 
 pub use pipeline::{
     reconfigure_atomic, Chain, Configurable, Feedback, FeedbackBody, Fork, Fst, Id, IntoState,
-    MapStage, Parallel, Pipeline, PureStage, SliceStage, Snd, Stage, StageFactory, Swap,
+    MapStage, Parallel, Pipeline, PureStage, Reset, SliceStage, Snd, Stage, StageFactory, Swap,
 };
 
 pub use signal::{
     argmax_signal, energy, inner_product, max_signal, min_signal, signal_eq, sum_signal,
-    CircularSignal, ConstSignal, CyclicShift, LagSignal, Mapped, Reindexed, SeqSignal, Signal,
+    try_inner_product,
+    CircularSignal, ConstSignal, CyclicShift, LagSignal, Mapped, Reindexed, Reversed, SeqSignal,
+    Signal,
     SignalAddView, SignalError, SignalExt, SignalMulView, SignalNegView, SignalScaleView,
     SignalSubView, SlidingWindows, ThresholdIndicator, Window, ZeroPadded,
 };
@@ -59,7 +61,8 @@ pub use primitives::{
     delay_line::{Delay1, DelayError, DelayFull, DelayLine},
     signals::{
         dot_circular_slices, max_sequence, min_sequence, sum_sequence, AdaptiveThreshold,
-        ConstThreshold, FilterBankStage, FilterError, FirStage, SignalAbs, SignalAdd, SignalGain,
+        ConstThreshold, FilterBankStage, FilterError, FirDot, FirStage, SignalAbs, SignalAdd,
+        SignalGain,
         SignalMeadowDiv, SignalMul, SignalSub, ThresholdIndicatorStage,
     },
     sliding::{
@@ -71,5 +74,9 @@ pub use primitives::{
 #[cfg(feature = "fixed")]
 pub use primitives::{
     argmax::{max_reduce_op, MAX_REDUCE_IDENTITY},
-    sliding::{Energy, EnergyBank},
+    sliding::{u32f30_to_mod_u64, Energy, EnergyBank},
 };
+
+#[cfg(feature = "fixed")]
+pub use operations::average_raw_div;
+

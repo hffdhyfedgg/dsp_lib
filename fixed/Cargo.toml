@@ -17,4 +17,4 @@ verify = ["algebras/verify"]
 test-support = []
 
 [dependencies]
-algebras = { path = "/run/media/paoan/Shared/projects/other/rust/basic_abstracts_proj/algebras", default-features = false }
+algebras = { path = "../../../basic_abstracts_proj/algebras", default-features = false }

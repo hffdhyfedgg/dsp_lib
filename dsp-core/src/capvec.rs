@@ -164,26 +164,31 @@ impl<T> CapVec<T> {
     // ─── Метрики ────────────────────────────
 
     #[inline]
+    /// Возвращает текущее число инициализированных элементов.
     pub fn len(&self) -> usize {
         self.len
     }
 
     #[inline]
+    /// Возвращает максимальную фиксированную ёмкость буфера.
     pub fn capacity(&self) -> usize {
         self.cap
     }
 
     #[inline]
+    /// Возвращает `true`, если вектор не содержит элементов.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     #[inline]
+    /// Возвращает `true`, если вектор заполнен до `capacity`.
     pub fn is_full(&self) -> bool {
         self.len == self.cap
     }
 
     #[inline]
+    /// Возвращает число свободных слотов (`capacity - len`).
     pub fn remaining(&self) -> usize {
         self.cap - self.len
     }
@@ -312,21 +317,25 @@ impl<T> CapVec<T> {
     // ─── Слайсы и сырые указатели ───────────
 
     #[inline]
+    /// Возвращает срез всех инициализированных элементов.
     pub fn as_slice(&self) -> &[T] {
         unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
     }
 
     #[inline]
+    /// Возвращает изменяемый срез всех инициализированных элементов.
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
     }
 
     #[inline]
+    /// Возвращает сырой неизменяемый указатель на начало буфера.
     pub fn as_ptr(&self) -> *const T {
         self.ptr.as_ptr()
     }
 
     #[inline]
+    /// Возвращает сырой изменяемый указатель на начало буфера.
     pub fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr.as_ptr()
     }
@@ -334,11 +343,13 @@ impl<T> CapVec<T> {
     // ─── Итераторы ──────────────────────────
 
     #[inline]
+    /// Возвращает итератор по неизменяемым ссылкам на элементы.
     pub fn iter(&self) -> Iter<'_, T> {
         self.as_slice().iter()
     }
 
     #[inline]
+    /// Возвращает итератор по изменяемым ссылкам на элементы.
     pub fn iter_mut(&mut self) -> IterMut<'_, T> {
         self.as_mut_slice().iter_mut()
     }

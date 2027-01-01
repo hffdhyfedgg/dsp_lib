@@ -47,6 +47,10 @@ impl<const K: usize, const L: usize, const W: usize, const N: usize> CfarDetecto
     /// * `history_ptr` валиден для записи `history_size` элементов `U32F30`, выровнен под `U32F30`
     ///   и живёт не меньше `CfarDetectorC`.
     /// * Области памяти не пересекаются и не освобождаются до окончания работы с `CfarDetectorC`.
+    ///
+    /// # Errors
+    /// Возвращает [`CfarError`] при нулевом/невыровненном указателе, размере буфера не равном $2^k$,
+    /// недостаточной ёмкости `signal`/`history`, `alpha > 16.0` или $\ell_1 > 1.0$.
     pub unsafe fn from_raw_parts(
         coeffs: *const I16F15,
         coeffs_len: usize,

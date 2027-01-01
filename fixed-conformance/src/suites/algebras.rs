@@ -8,6 +8,7 @@ use algebras::{
 };
 use fixed::{FixedError, I16F15, I32F16};
 
+/// Запускает набор проверок трейтов `algebras` на всех типах `Fixed`.
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     ctx.start_case("algebras_traits");
     let mut h = Fnv1a32::new();

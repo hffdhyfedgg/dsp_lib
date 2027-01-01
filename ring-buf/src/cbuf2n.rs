@@ -18,6 +18,7 @@ use crate::traits::{Pow2CircularBuffer, CircularBuffer, ValidatedPow2, validate_
 // Итераторы
 // =============================================================================
 
+/// Итератор по неизменяемым ссылкам [`CBuf2N`] от нового к старому элементу.
 pub struct CBufIter<'a, T> {
     buf: &'a CBuf2N<T>,
     front: usize,
@@ -76,6 +77,7 @@ impl<'a, T> DoubleEndedIterator for CBufIter<'a, T> {
 impl<T> ExactSizeIterator for CBufIter<'_, T> {}
 impl<T> FusedIterator for CBufIter<'_, T> {}
 
+/// Итератор по изменяемым ссылкам [`CBuf2N`] от нового к старому элементу.
 pub struct CBufIterMut<'a, T> {
     buf: &'a mut CBuf2N<T>,
     front: usize,
@@ -138,6 +140,7 @@ impl<T> FusedIterator for CBufIterMut<'_, T> {}
 // Новые итераторы для диапазонов
 // =============================================================================
 
+/// Итератор по неизменяемому диапазону задержек [`CBuf2N`].
 pub struct CBufRangeIter<'a, T> {
     ptr: *const T,
     mask: usize,
@@ -186,6 +189,7 @@ impl<'a, T> DoubleEndedIterator for CBufRangeIter<'a, T> {
 impl<T> ExactSizeIterator for CBufRangeIter<'_, T> {}
 impl<T> FusedIterator for CBufRangeIter<'_, T> {}
 
+/// Итератор по изменяемому диапазону задержек [`CBuf2N`].
 pub struct CBufRangeIterMut<'a, T> {
     ptr: *mut T,
     mask: usize,
@@ -363,51 +367,61 @@ impl<T> CBuf2N<T> {
     // =========================================================================
 
     #[inline(always)]
+    /// Возвращает битовую маску `size - 1`.
     pub const fn mask(&self) -> usize {
         self.mask
     }
 
     #[inline(always)]
+    /// Возвращает физический индекс последнего записанного элемента.
     pub const fn head(&self) -> usize {
         self.head
     }
 
     #[inline(always)]
+    /// Возвращает фиксированную ёмкость буфера (`mask + 1`, степень двойки).
     pub const fn size(&self) -> usize {
         self.mask.wrapping_add(1)
     }
 
     #[inline(always)]
+    /// Возвращает число элементов в буфере (совпадает с [`Self::size`]).
     pub const fn len(&self) -> usize {
         self.size()
     }
 
     #[inline(always)]
+    /// Всегда возвращает `false`: `CBuf2N` всегда полностью инициализирован.
     pub const fn is_empty(&self) -> bool {
         false
     }
 
     #[inline(always)]
+    /// Всегда возвращает `true`: `CBuf2N` всегда полностью инициализирован.
     pub const fn is_full(&self) -> bool {
         true
     }
 
     #[inline(always)]
+    /// Возвращает физический индекс самого старого элемента `(head + 1) & mask`.
     pub const fn oldest_index(&self) -> usize {
         self.head.wrapping_add(1) & self.mask
     }
 
     #[inline(always)]
+    /// Преобразует логический индекс задержки `index` в физический индекс слота.
     pub const fn phys_index(&self, index: isize) -> usize {
         self.head.wrapping_sub(index as usize) & self.mask
     }
 
     #[inline(always)]
+    /// Возвращает сырой неизменяемый указатель на начало внешнего буфера.
     pub const fn as_ptr(&self) -> *const T {
         self.ptr
     }
 
     #[inline(always)]
+    /// Возвращает сырой изменяемый указатель на начало внешнего буфера (для DMA/FFI).
     pub fn as_mut_ptr(&mut self) -> *mut T {
         self.ptr
     }
@@ -417,6 +431,7 @@ impl<T> CBuf2N<T> {
     // =========================================================================
 
     #[inline(always)]
+    /// Записывает новый отсчёт в голову буфера, вытесняя самый старый элемент.
     pub fn push(&mut self, item: T) {
         self.head = self.head.wrapping_add(1) & self.mask;
         unsafe {
@@ -455,11 +470,13 @@ impl<T> CBuf2N<T> {
     }
 
     #[inline(always)]
+    /// Сбрасывает индекс головы в `0` без обнуления и без вызова `Drop` элементов.
     pub fn clear(&mut self) {
         self.head = self.mask;
     }
 
     #[inline]
+    /// Перезаписывает все слоты копиями `val` и сбрасывает голову в `0`.
     pub fn clear_with(&mut self, val: &T)
     where
         T: Clone,
@@ -497,22 +514,26 @@ impl<T> CBuf2N<T> {
     }
 
     #[inline]
+    /// Возвращает двусторонний итератор по элементам от самого свежего (`lag = 0`) к самому старому.
     pub fn iter(&self) -> CBufIter<'_, T> {
         CBufIter::new(self)
     }
 
     #[inline]
+    /// Возвращает двусторонний изменяемый итератор от самого свежего к самому старому.
     pub fn iter_mut(&mut self) -> CBufIterMut<'_, T> {
         CBufIterMut::new(self)
     }
 
     #[inline(always)]
+    /// Тотальный доступ по задержке `index` (`0` — последний записанный, циклически по модулю `size`).
     pub fn get(&self, index: isize) -> &T {
         let phys = self.phys_index(index);
         unsafe { &*self.ptr.add(phys) }
     }
 
     #[inline(always)]
+    /// Тотальный изменяемый доступ по задержке `index` (`0` — последний записанный).
     pub fn get_mut(&mut self, index: isize) -> &mut T {
         let phys = self.phys_index(index);
         unsafe { &mut *self.ptr.add(phys) }
@@ -592,26 +613,31 @@ impl<T> CBuf2N<T> {
         }
     }
     #[inline]
+    /// Применяет замыкание `f` к каждому элементу от нового к старому.
     pub fn for_each<F: FnMut(&T)>(&self, f: F) {
         self.iter().for_each(f);
     }
 
     #[inline]
+    /// Применяет замыкание `f` к каждой изменяемой ссылке от нового к старому.
     pub fn for_each_mut<F: FnMut(&mut T)>(&mut self, f: F) {
         self.iter_mut().for_each(f);
     }
 
     #[inline]
+    /// Возвращает `true`, если предикат `f` выполняется для всех элементов буфера.
     pub fn all<F: FnMut(&T) -> bool>(&self, f: F) -> bool {
         self.iter().all(f)
     }
 
     #[inline]
+    /// Возвращает `true`, если предикат `f` выполняется хотя бы для одного элемента буфера.
     pub fn any<F: FnMut(&T) -> bool>(&self, f: F) -> bool {
         self.iter().any(f)
     }
 
     #[inline]
+    /// Попарно обходит элементы буфера (от нового к старому) и итератора `other`.
     pub fn zip<U, I: IntoIterator<Item = U>, F: FnMut(&T, U)>(&self, other: I, mut f: F) {
         self.iter().zip(other).for_each(|(a, b)| f(a, b));
     }

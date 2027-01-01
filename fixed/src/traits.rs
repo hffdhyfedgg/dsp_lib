@@ -45,6 +45,7 @@ pub trait FixedBits: Copy + Default {
 /// assert_eq!(x.to_int(), 5);
 /// ```
 pub trait ToFixed<Out> {
+    /// Преобразует значение `self` в целевой тип с фиксированной точкой `Out`.
     fn to_fixed(self) -> Out;
 }
 

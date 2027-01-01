@@ -8,6 +8,7 @@
 //! - на **STM32** (HIL, Эпоха 6): вывод через RTT/`defmt` или UART и сверка с [`EXPECTED_DIGEST`].
 
 #![no_std]
+#![warn(missing_docs)]
 
 pub mod suites;
 
@@ -25,7 +26,9 @@ pub trait TestReporter {
 /// Итоговая сводка прогона всех сьютов.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TestSummary {
+    /// Число пройденных тестовых кейсов.
     pub passed: u32,
+    /// Число проваленных тестовых кейсов.
     pub failed: u32,
     /// Общий контрольный хеш FNV-1a (32 бита) сырых битов всех проверенных результатов.
     pub digest: u32,
@@ -45,10 +48,13 @@ pub const EXPECTED_CASES: u32 = 18;
 pub struct Fnv1a32(u32);
 
 impl Fnv1a32 {
+    /// Начальное смещение FNV-1a 32-bit.
     pub const OFFSET: u32 = 0x811C_9DC5;
+    /// Простое число FNV-1a 32-bit.
     pub const PRIME: u32 = 0x0100_0193;
 
     #[inline(always)]
+    /// Создаёт новый хешер с начальным значением [`Self::OFFSET`].
     pub const fn new() -> Self {
         Self(Self::OFFSET)
     }
@@ -62,51 +68,61 @@ impl Fnv1a32 {
     }
 
     #[inline(always)]
+    /// Добавляет булево значение в дайджест.
     pub fn push_bool(&mut self, v: bool) {
         self.push_u8(u8::from(v));
     }
 
     #[inline(always)]
+    /// Добавляет `u8` в дайджест.
     pub fn push_u8(&mut self, v: u8) {
         self.push_bytes(&[v]);
     }
 
     #[inline(always)]
+    /// Добавляет `i8` в дайджест.
     pub fn push_i8(&mut self, v: i8) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Добавляет `u16` (little-endian) в дайджест.
     pub fn push_u16(&mut self, v: u16) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Добавляет `i16` (little-endian) в дайджест.
     pub fn push_i16(&mut self, v: i16) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Добавляет `u32` (little-endian) в дайджест.
     pub fn push_u32(&mut self, v: u32) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Добавляет `i32` (little-endian) в дайджест.
     pub fn push_i32(&mut self, v: i32) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Добавляет `u64` (little-endian) в дайджест.
     pub fn push_u64(&mut self, v: u64) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Добавляет `i64` (little-endian) в дайджест.
     pub fn push_i64(&mut self, v: i64) {
         self.push_bytes(&v.to_le_bytes());
     }
 
     #[inline(always)]
+    /// Возвращает итоговый 32-битный FNV-1a дайджест.
     pub const fn finish(self) -> u32 {
         self.0
     }

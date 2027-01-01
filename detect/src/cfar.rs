@@ -198,6 +198,10 @@ where
     ///   согласованность грейдов $30 + 16 = 16 + 30$;
     /// - во время создания: ёмкость `history >= W + N + 1`, `alpha <= 16.0`,
     ///   $\ell_1$-норма каждого фильтра $\le 1.0$.
+    ///
+    /// # Errors
+    /// Возвращает [`CfarError::HistoryTooSmall`] (`history < W + N + 1`), [`CfarError::AlphaOutOfBudget`] (`alpha > 16.0`)
+    /// или [`CfarError::FilterL1NormExceeded`] ($\ell_1 > 1.0$).
     pub fn new(
         bank: FilterBankStage<I16F15, C, B, K, L>,
         mut history: H,

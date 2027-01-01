@@ -8,9 +8,22 @@
 //!   через `basic_abstracts::Validated`) и индексацией битовой маской `& mask`.
 //! - [`CBuf2N`] — C-ABI-совместимая (`#[repr(C)]`) реализация [`Pow2CircularBuffer`]
 //!   поверх внешней памяти.
+//!
+//! # Пример
+//! ```
+//! use ring_buf::{CBuf2N, CircularBuffer};
+//!
+//! let mut storage = [0_i32; 4];
+//! let mut buf = unsafe { CBuf2N::from_raw_parts(storage.as_mut_ptr(), 4).unwrap() };
+//! buf.push_sample(10);
+//! buf.push_sample(20);
+//! assert_eq!(*buf.sample_lag(0), 20);
+//! assert_eq!(*buf.sample_lag(1), 10);
+//! ```
 
 // Тестам нужен std (харнесс, assert!, атомики), продукту — нет.
 #![cfg_attr(not(test), no_std)]
+#![warn(missing_docs)]
 
 // Сейчас работаем без Verus.
 // Модуль с доказательствами и леммами нужен только верификатору.

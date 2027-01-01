@@ -38,6 +38,7 @@ fn ref_ssat_i16(acc: i64, shift: u32) -> i16 {
     }
 }
 
+/// Запускает набор проверок MAC-ядер (`mac_i16_dual_*`, `ssat_i16`) и паритета ARMv7E-M.
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     let x_buf: [i16; 11] = [
         i16::MIN,

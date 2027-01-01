@@ -132,6 +132,7 @@ macro_rules! check_unsigned_arith {
     }};
 }
 
+/// Запускает набор проверок базовой и проверяемой арифметики для всех 8 семейств `Fixed`.
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     let mut h = Fnv1a32::new();
     check_signed_arith!(

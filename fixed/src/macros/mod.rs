@@ -73,6 +73,7 @@
  /// Реализации арифметических трейтов добавляет макрос `fixed_type!`.
  macro_rules! fixed_base_type {
      ($name:ident, $inner:ty, $wide:ty, $signed:ident) => {
+         /// Число с фиксированной точкой (`#[repr(transparent)]`, `FRAC` дробных бит).
          #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
          #[repr(transparent)]
          pub struct $name<const FRAC: u32> {

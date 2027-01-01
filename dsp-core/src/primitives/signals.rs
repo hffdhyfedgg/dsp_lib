@@ -55,11 +55,13 @@ pub struct ConstThreshold<T> {
 
 impl<T> ConstThreshold<T> {
     #[inline(always)]
+    /// Создаёт стадию сравнения с постоянным порогом `threshold`.
     pub const fn new(threshold: T) -> Self {
         Self { threshold }
     }
 
     #[inline(always)]
+    /// Возвращает ссылку на пороговое значение.
     pub const fn threshold(&self) -> &T {
         &self.threshold
     }
@@ -182,11 +184,13 @@ pub struct SignalGain<T> {
 
 impl<T> SignalGain<T> {
     #[inline(always)]
+    /// Создаёт стадию масштабирования с коэффициентом `gain`.
     pub const fn new(gain: T) -> Self {
         Self { gain }
     }
 
     #[inline(always)]
+    /// Возвращает ссылку на коэффициент усиления.
     pub const fn gain(&self) -> &T {
         &self.gain
     }
@@ -314,16 +318,19 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает срез коэффициентов фильтра `h[0..L]`.
     pub fn coeffs(&self) -> &[T] {
         self.coeffs.as_ref()
     }
 
     #[inline(always)]
+    /// Возвращает ссылку на кольцевой буфер отсчётов сигнала.
     pub const fn signal(&self) -> &B {
         &self.signal
     }
 
     #[inline(always)]
+    /// Возвращает изменяемую ссылку на кольцевой буфер отсчётов сигнала.
     pub fn signal_mut(&mut self) -> &mut B {
         &mut self.signal
     }
@@ -394,11 +401,13 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает плоский SoA-срез всех коэффициентов банка (`K * L`).
     pub fn all_coeffs(&self) -> &[T] {
         &self.coeffs.as_ref()[..K * L]
     }
 
     #[inline(always)]
+    /// Возвращает срез коэффициентов `k`-го фильтра или `None`, если `k >= K`.
     pub fn filter_coeffs(&self, k: usize) -> Option<&[T]> {
         if k >= K {
             return None;
@@ -407,11 +416,13 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает ссылку на общий кольцевой буфер сигнала.
     pub const fn signal(&self) -> &B {
         &self.signal
     }
 
     #[inline(always)]
+    /// Возвращает изменяемую ссылку на общий кольцевой буфер сигнала.
     pub fn signal_mut(&mut self) -> &mut B {
         &mut self.signal
     }

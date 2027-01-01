@@ -5,7 +5,16 @@
 //! Каждая `extern "C"` функция, принимающая сырые указатели, помечена `unsafe` (`G-04`)
 //! и использует `#[unsafe(no_mangle)]` (edition 2024, `T-04`).
 
+//! # Пример (вызов C-ABI функции из Rust)
+//! ```
+//! use dsp_ffi::dsp_i32f16_powi;
+//!
+//! let two = 2_i32 << 16; // 2.0 в I32F16
+//! assert_eq!(dsp_i32f16_powi(two, 3), 8_i32 << 16);
+//! ```
+
 #![cfg_attr(not(test), no_std)]
+#![warn(missing_docs)]
 
 use core::ptr;
 use detect::cfar::{CfarDecision, CFAR_FLAG_ALARM, CFAR_FLAG_WARMING_UP};

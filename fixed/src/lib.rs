@@ -45,6 +45,7 @@
  //! let _invalid = FixedI16::<17>::default();
  //! ```
  #![cfg_attr(not(test), no_std)]
+#![warn(missing_docs)]
  use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
  #[cfg(all(feature = "fixed-arm-v7em", not(fixed_arm_v7em_supported)))]
  compile_error!(

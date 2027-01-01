@@ -6,6 +6,7 @@
 //! Все обёртки без паник, `unwrap`, `assert` и форматирования.
 
 #![no_std]
+#![warn(missing_docs)]
 
 use detect::{CfarDecision, CfarDetectorC};
 use dsp_core::{
@@ -85,16 +86,19 @@ pub unsafe extern "C" fn probe_cfar_step(
 }
 
 #[unsafe(no_mangle)]
+/// Измерительная точка `I32F16::sqrt_fast`.
 pub extern "C" fn probe_fixed_sqrt_fast(x_raw: i32) -> i32 {
     I32F16::from_bits(x_raw).sqrt_fast().to_bits()
 }
 
 #[unsafe(no_mangle)]
+/// Измерительная точка `I32F16::log2`.
 pub extern "C" fn probe_fixed_log2(x_raw: i32) -> i32 {
     I32F16::from_bits(x_raw).log2().to_bits()
 }
 
 #[unsafe(no_mangle)]
+/// Измерительная точка `I32F16::exp2`.
 pub extern "C" fn probe_fixed_exp2(x_raw: i32) -> i32 {
     I32F16::from_bits(x_raw).exp2().to_bits()
 }

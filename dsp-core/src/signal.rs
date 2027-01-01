@@ -255,6 +255,7 @@ pub struct ConstSignal<T> {
 
 impl<T: Copy> ConstSignal<T> {
     #[inline(always)]
+    /// Создаёт постоянный сигнал длины `len` со значением `value`.
     pub const fn new(value: T, len: usize) -> Self {
         Self { value, len }
     }
@@ -481,6 +482,7 @@ pub struct Reindexed<S, Phi> {
 
 impl<S, Phi> Reindexed<S, Phi> {
     #[inline(always)]
+    /// Создаёт переиндексированный сигнал длины `len` с отображением индексов `phi`.
     pub const fn new(signal: S, len: usize, phi: Phi) -> Self {
         Self { signal, len, phi }
     }
@@ -514,6 +516,7 @@ pub struct Mapped<S, F, W> {
 
 impl<S, F, W> Mapped<S, F, W> {
     #[inline(always)]
+    /// Создаёт отображённый сигнал, применяя `f` к каждому отсчёту `signal`.
     pub const fn new(signal: S, f: F) -> Self {
         Self {
             signal,
@@ -570,6 +573,7 @@ impl<S: Signal> Window<S> {
     }
 
     #[inline(always)]
+    /// Возвращает начальное смещение окна в исходном сигнале.
     pub const fn offset(&self) -> usize {
         self.offset
     }
@@ -692,6 +696,7 @@ pub struct CyclicShift<S> {
 
 impl<S: Signal> CyclicShift<S> {
     #[inline]
+    /// Создаёт циклически сдвинутый на `k` отсчётов сигнал.
     pub fn new(signal: S, k: isize) -> Self {
         let n = signal.len();
         let shift = if n == 0 {
@@ -907,11 +912,13 @@ where
 /// Комбинаторы и функционалы на любом [`Signal`] в стиле цепочек.
 pub trait SignalExt: Signal + Sized {
     #[inline(always)]
+    /// Переиндексирует сигнал отображением `phi` на новую длину `new_len`.
     fn reindex<Phi: Fn(usize) -> usize>(self, new_len: usize, phi: Phi) -> Reindexed<Self, Phi> {
         Reindexed::new(self, new_len, phi)
     }
 
     #[inline(always)]
+    /// Поточечно преобразует значения сигнала функцией `f`.
     fn map_values<W: Copy, F: Fn(Self::Value) -> W>(self, f: F) -> Mapped<Self, F, W> {
         Mapped::new(self, f)
     }
@@ -923,16 +930,19 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Вырезает окно `[offset, offset + len)`; возвращает ошибку при выходе за границы.
     fn try_window(self, offset: usize, len: usize) -> Result<Window<Self>, SignalError> {
         Window::try_new(self, offset, len)
     }
 
     #[inline(always)]
+    /// Создаёт семейство скользящих окон длины `window_len`.
     fn try_sliding_windows(self, window_len: usize) -> Result<SlidingWindows<Self>, SignalError> {
         SlidingWindows::try_new(self, window_len)
     }
 
     #[inline(always)]
+    /// Дополняет сигнал нулями до длины `extended_len`.
     fn try_zero_pad(self, extended_len: usize) -> Result<ZeroPadded<Self>, SignalError>
     where
         Self::Value: ApproxScalar,
@@ -941,11 +951,13 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Циклически сдвигает сигнал на `k` позиций.
     fn cyclic_shift(self, k: isize) -> CyclicShift<Self> {
         CyclicShift::new(self, k)
     }
 
     #[inline(always)]
+    /// Поточечно складывает два сигнала одинаковой длины.
     fn try_add_signal<Other: Signal<Value = Self::Value>>(
         self,
         other: Other,
@@ -957,6 +969,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Поточечно вычитает `other` из `self` (сигналы одинаковой длины).
     fn try_sub_signal<Other: Signal<Value = Self::Value>>(
         self,
         other: Other,
@@ -968,6 +981,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Масштабирует сигнал на скаляр `scalar`.
     fn scale(self, scalar: Self::Value) -> SignalScaleView<Self, Self::Value>
     where
         Self::Value: ApproxOp<Mul>,
@@ -979,6 +993,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Поточечно меняет знак значений сигнала.
     fn negate(self) -> SignalNegView<Self>
     where
         Self::Value: ApproxUnaryOp<Neg>,
@@ -987,6 +1002,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Поточечно перемножает два сигнала одинаковой длины.
     fn try_mul_pointwise<Other: Signal<Value = Self::Value>>(
         self,
         other: Other,
@@ -998,6 +1014,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Строит индикатор превышения порога `self > threshold` (`0` или `1`).
     fn try_gt_indicator<Th: Signal<Value = Self::Value>>(
         self,
         threshold: Th,
@@ -1009,6 +1026,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Вычисляет сумму всех отсчётов сигнала.
     fn sum(&self) -> Self::Value
     where
         Self::Value: ApproxOp<Add>,
@@ -1017,6 +1035,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Вычисляет скалярное произведение с `other` по общей длине.
     fn dot<Other: Signal<Value = Self::Value> + ?Sized>(&self, other: &Other) -> Self::Value
     where
         Self::Value: ApproxOp<Add> + ApproxOp<Mul>,
@@ -1025,6 +1044,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Вычисляет скалярное произведение с проверкой равенства длин.
     fn try_dot<Other: Signal<Value = Self::Value> + ?Sized>(
         &self,
         other: &Other,
@@ -1036,6 +1056,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Вычисляет энергию сигнала (`sum(s[i]^2)`).
     fn energy(&self) -> Self::Value
     where
         Self::Value: ApproxOp<Add> + ApproxOp<Mul>,
@@ -1044,6 +1065,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Возвращает максимальное значение отсчётов сигнала.
     fn max_val(&self) -> Self::Value
     where
         Self::Value: ApproxOp<Max>,
@@ -1052,6 +1074,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Возвращает минимальное значение отсчётов сигнала.
     fn min_val(&self) -> Self::Value
     where
         Self::Value: ApproxOp<Min>,
@@ -1060,6 +1083,7 @@ pub trait SignalExt: Signal + Sized {
     }
 
     #[inline(always)]
+    /// Возвращает индекс первого максимума сигнала.
     fn argmax(&self) -> usize
     where
         Self::Value: PartialOrd,

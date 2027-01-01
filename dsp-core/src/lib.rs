@@ -27,10 +27,12 @@
 //! ```
 
 #![cfg_attr(not(test), no_std)]
+#![warn(missing_docs)]
 
 pub mod capvec;
 pub mod operations;
 pub mod pipeline;
+/// Хранилище-независимые примитивы ЦОС (задержки, скользящие суммы, фильтры, пороги, argmax).
 pub mod primitives;
 pub mod signal;
 

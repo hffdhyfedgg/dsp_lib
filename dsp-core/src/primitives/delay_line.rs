@@ -36,11 +36,13 @@ pub struct Delay1<T> {
 
 impl<T> Delay1<T> {
     #[inline(always)]
+    /// Создаёт единичную задержку с начальным состоянием `initial`.
     pub const fn new(initial: T) -> Self {
         Self { state: initial }
     }
 
     #[inline(always)]
+    /// Возвращает ссылку на текущее сохранённое значение задержки.
     pub const fn state(&self) -> &T {
         &self.state
     }
@@ -81,16 +83,19 @@ where
     B::Item: Sized,
 {
     #[inline(always)]
+    /// Создаёт линию задержки на полную ёмкость буфера `buf`.
     pub const fn new(buf: B) -> Self {
         Self { buf }
     }
 
     #[inline(always)]
+    /// Возвращает неизменяемую ссылку на внутренний кольцевой буфер.
     pub const fn buffer(&self) -> &B {
         &self.buf
     }
 
     #[inline(always)]
+    /// Возвращает изменяемую ссылку на внутренний кольцевой буфер.
     pub fn buffer_mut(&mut self) -> &mut B {
         &mut self.buf
     }
@@ -157,16 +162,19 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает настроенную глубину задержки (в отсчётах).
     pub const fn delay(&self) -> usize {
         self.delay
     }
 
     #[inline(always)]
+    /// Возвращает неизменяемую ссылку на внутренний кольцевой буфер.
     pub const fn buffer(&self) -> &B {
         &self.buf
     }
 
     #[inline(always)]
+    /// Возвращает изменяемую ссылку на внутренний кольцевой буфер.
     pub fn buffer_mut(&mut self) -> &mut B {
         &mut self.buf
     }

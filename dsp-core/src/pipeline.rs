@@ -24,6 +24,7 @@ use basic_abstracts::predicate::{Predicate, Validated};
 /// число шагов прогрева [`Stage::warmup`] задаёт горизонт $w_F(c)$, после которого
 /// выход не зависит от начального состояния.
 pub trait Stage<In> {
+    /// Тип выходного значения стадии на каждом шаге.
     type Out;
 
     /// Выполняет один шаг обработки (горячий путь).
@@ -49,6 +50,7 @@ pub trait SliceStage<In, T> {
 /// Разборка замкнутого экземпляра (раздел 5.3 денотации): прекращает работу экземпляра
 /// и возвращает владение внутренним хранилищем состояния $Q$ вызывающей стороне.
 pub trait IntoState {
+    /// Тип внутреннего состояния, извлекаемого из стадии.
     type State;
 
     /// Разбирает стадию, возвращая накопленное состояние / хранилище.
@@ -59,6 +61,7 @@ pub trait IntoState {
 ///
 /// Принимает `&mut Q`, чтобы избегать копирования буферов в `#![no_std]`.
 pub trait FeedbackBody<In, Q> {
+    /// Тип выходного значения чистой стадии.
     type Out;
 
     /// Вычисляет выход и обновляет состояние `state` на месте.
@@ -136,8 +139,11 @@ impl<Body, Q> IntoState for Feedback<Body, Q> {
 /// Стадия с отделённым пространством сырых параметров `RawConfig` и предикатом
 /// допустимости `Pred` из `basic-abstracts` (раздел 4.5 денотации).
 pub trait Configurable {
+    /// Тип сырой (невалидированной) конфигурации.
     type RawConfig;
+    /// Предикат допустимости конфигурации (`basic_abstracts::Predicate`).
     type Pred: Predicate<Self::RawConfig>;
+    /// Тип ошибки, возвращаемой при невалидной конфигурации.
     type Error;
 
     /// Холодная валидация `val : R -> C + E`.
@@ -148,6 +154,7 @@ pub trait Configurable {
 /// (раздел 5.3 денотации): одну валидированную конфигурацию `&Validated<...>`
 /// можно многократно замыкать на независимых хранилищах `Q`.
 pub trait StageFactory<Q>: Configurable {
+    /// Тип сконструированной стадии с состоянием `Q`.
     type Built: IntoState<State = Q>;
 
     /// Совместная проверка конфигурации и целевого хранилища `Q` до разборки.
@@ -226,17 +233,21 @@ impl IntoState for Id {
 /// Разборка: `(S1::State, S2::State)`.
 #[derive(Debug, Clone, Copy)]
 pub struct Chain<S1, S2> {
+    /// Первая стадия последовательной композиции.
     pub first: S1,
+    /// Вторая стадия последовательной композиции.
     pub second: S2,
 }
 
 impl<S1, S2> Chain<S1, S2> {
     #[inline(always)]
+    /// Собирает последовательную композицию `first -> second`.
     pub const fn new(first: S1, second: S2) -> Self {
         Self { first, second }
     }
 
     #[inline(always)]
+    /// Добавляет следующую стадию `next` в конец цепочки.
     pub fn then<S3>(self, next: S3) -> Chain<Self, S3> {
         Chain::new(self, next)
     }
@@ -284,12 +295,15 @@ impl<S1: IntoState, S2: IntoState> IntoState for Chain<S1, S2> {
 /// Разборка: `(S1::State, S2::State)`.
 #[derive(Debug, Clone, Copy)]
 pub struct Parallel<S1, S2> {
+    /// Левая ветвь параллельной композиции.
     pub left: S1,
+    /// Правая ветвь параллельной композиции.
     pub right: S2,
 }
 
 impl<S1, S2> Parallel<S1, S2> {
     #[inline(always)]
+    /// Собирает параллельную композицию `(left, right)`.
     pub const fn new(left: S1, right: S2) -> Self {
         Self { left, right }
     }
@@ -419,6 +433,7 @@ pub struct MapStage<F> {
 
 impl<F> MapStage<F> {
     #[inline(always)]
+    /// Оборачивает чистое отображение `f` в стадию [`MapStage`].
     pub const fn new(f: F) -> Self {
         Self { f }
     }
@@ -447,6 +462,7 @@ impl<F> IntoState for MapStage<F> {
 /// Статический построитель конвейеров обработки сигналов (линейных и ветвящихся).
 #[derive(Debug, Clone, Copy)]
 pub struct Pipeline<S> {
+    /// Внутренняя композиция стадий конвейера.
     pub inner: S,
 }
 

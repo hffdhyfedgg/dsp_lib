@@ -6,6 +6,7 @@ use fixed::{
     FixedI8, FixedI16, FixedI64, FixedU8, FixedU16, FixedU64, I32F16, U32F16,
 };
 
+/// Запускает набор проверок элементарных функций (`sqrt_fast`, `log2`, `exp2`, `powi`, `powf`).
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     // 1. Граничные контракты (луговые/насыщающие) для I32F16 и U32F16
     ctx.start_case("elem_boundaries");

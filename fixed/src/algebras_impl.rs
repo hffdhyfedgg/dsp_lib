@@ -25,6 +25,7 @@ macro_rules! impl_elementary_and_checked_32 {
             /// Быстрый квадратный корень (CLZ + LUT + Ньютон, 0 ULP между x86 и ARMv7E-M).
             /// Для `x < 0` возвращает `ZERO`.
             #[inline]
+            /// Быстрый квадратный корень (для `<= 0` возвращает `ZERO`).
             pub fn sqrt_fast(self) -> Self {
                 let r = elementary::sqrt_i32_raw(self.to_bits() as i32, FRAC, Self::MAX.to_bits() as i64);
                 Self::from_bits(r as $inner)
@@ -33,6 +34,7 @@ macro_rules! impl_elementary_and_checked_32 {
             /// Быстрый корень степени `n` (без 256-битной арифметики).
             /// `n == 0` -> `ZERO`; для нечётного `n` поддерживает `x < 0`.
             #[inline]
+            /// Быстрый корень степени `n` (`n == 0` возвращает `ZERO`).
             pub fn root_fast(self, n: u32) -> Self {
                 let r = elementary::root_i32_raw(
                     self.to_bits() as i32,
@@ -46,6 +48,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Двоичный логарифм `log2(self)`. Для `self <= 0` насыщается в `MIN`.
             #[inline]
+            /// Двоичный логарифм $\log_2(x)$ (для `<= 0` возвращает `MIN`/`ZERO`).
             pub fn log2(self) -> Self {
                 let r = elementary::log2_i32_raw(
                     self.to_bits() as i32,
@@ -58,6 +61,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Натуральный логарифм `ln(self)`. Для `self <= 0` насыщается в `MIN`.
             #[inline]
+            /// Натуральный логарифм $\ln(x)$.
             pub fn ln(self) -> Self {
                 let r = elementary::ln_i32_raw(
                     self.to_bits() as i32,
@@ -70,6 +74,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Десятичный логарифм `log10(self)`. Для `self <= 0` насыщается в `MIN`.
             #[inline]
+            /// Десятичный логарифм $\log_{10}(x)$.
             pub fn log10(self) -> Self {
                 let r = elementary::log10_i32_raw(
                     self.to_bits() as i32,
@@ -82,6 +87,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Двоичная экспонента `2^self` с насыщением в `[0, MAX]`.
             #[inline]
+            /// Двоичная экспонента $2^x$ с насыщением.
             pub fn exp2(self) -> Self {
                 let r = elementary::exp2_i32_raw(self.to_bits() as i32, FRAC, Self::MAX.to_bits() as i64);
                 Self::from_bits(r as $inner)
@@ -89,6 +95,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Натуральная экспонента `e^self` с насыщением в `[0, MAX]`.
             #[inline]
+            /// Натуральная экспонента $e^x$ с насыщением.
             pub fn exp(self) -> Self {
                 let r = elementary::exp_i32_raw(self.to_bits() as i32, FRAC, Self::MAX.to_bits() as i64);
                 Self::from_bits(r as $inner)
@@ -96,6 +103,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Целочисленная степень `self^exp` (луг: `0^0 = ONE`, `0^(<0) = ZERO`).
             #[inline]
+            /// Возведение в целую степень `exp`.
             pub fn powi(self, exp: i32) -> Self {
                 let r = elementary::powi_i32_raw(
                     self.to_bits() as i32,
@@ -111,6 +119,7 @@ macro_rules! impl_elementary_and_checked_32 {
             /// Дробная степень `self^exp = 2^(exp * log2(self))`.
             /// `0^0 = ONE`, `0^(!=0) = ZERO`, `(<0)^y = ZERO`.
             #[inline]
+            /// Возведение в дробную степень `exp` через $2^{exp \cdot \log_2(x)}$.
             pub fn powf(self, exp: Self) -> Self {
                 let r = elementary::powf_i32_raw(
                     self.to_bits() as i32,
@@ -127,6 +136,7 @@ macro_rules! impl_elementary_and_checked_32 {
         impl<const FRAC: u32> $name<FRAC> {
             /// Быстрый квадратный корень (CLZ + LUT + Ньютон, 0 ULP между x86 и ARMv7E-M).
             #[inline]
+            /// Быстрый квадратный корень (для `<= 0` возвращает `ZERO`).
             pub fn sqrt_fast(self) -> Self {
                 let r = elementary::sqrt_u32_raw(self.to_bits() as u32, FRAC, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -134,6 +144,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Быстрый корень степени `n` (без 256-битной арифметики). `n == 0` -> `ZERO`.
             #[inline]
+            /// Быстрый корень степени `n` (`n == 0` возвращает `ZERO`).
             pub fn root_fast(self, n: u32) -> Self {
                 let r = elementary::root_u32_raw(self.to_bits() as u32, FRAC, n, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -141,6 +152,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Двоичный логарифм `log2(self)`. Для `self <= 1` насыщается в `ZERO`.
             #[inline]
+            /// Двоичный логарифм $\log_2(x)$ (для `<= 0` возвращает `MIN`/`ZERO`).
             pub fn log2(self) -> Self {
                 let r = elementary::log2_u32_raw(self.to_bits() as u32, FRAC, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -148,6 +160,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Натуральный логарифм `ln(self)`. Для `self <= 1` насыщается в `ZERO`.
             #[inline]
+            /// Натуральный логарифм $\ln(x)$.
             pub fn ln(self) -> Self {
                 let r = elementary::ln_u32_raw(self.to_bits() as u32, FRAC, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -155,6 +168,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Десятичный логарифм `log10(self)`. Для `self <= 1` насыщается в `ZERO`.
             #[inline]
+            /// Десятичный логарифм $\log_{10}(x)$.
             pub fn log10(self) -> Self {
                 let r = elementary::log10_u32_raw(self.to_bits() as u32, FRAC, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -162,6 +176,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Двоичная экспонента `2^self` с насыщением в `[0, MAX]`.
             #[inline]
+            /// Двоичная экспонента $2^x$ с насыщением.
             pub fn exp2(self) -> Self {
                 let r = elementary::exp2_u32_raw(self.to_bits() as u32, FRAC, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -169,6 +184,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Натуральная экспонента `e^self` с насыщением в `[0, MAX]`.
             #[inline]
+            /// Натуральная экспонента $e^x$ с насыщением.
             pub fn exp(self) -> Self {
                 let r = elementary::exp_u32_raw(self.to_bits() as u32, FRAC, Self::MAX.to_bits() as u64);
                 Self::from_bits(r as $inner)
@@ -176,6 +192,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Целочисленная степень `self^exp` (луг: `0^0 = ONE`, `0^(<0) = ZERO`).
             #[inline]
+            /// Возведение в целую степень `exp`.
             pub fn powi(self, exp: i32) -> Self {
                 let r = elementary::powi_u32_raw(
                     self.to_bits() as u32,
@@ -189,6 +206,7 @@ macro_rules! impl_elementary_and_checked_32 {
 
             /// Дробная степень `self^exp = 2^(exp * log2(self))`. `0^0 = ONE`, `0^(!=0) = ZERO`.
             #[inline]
+            /// Возведение в дробную степень `exp` через $2^{exp \cdot \log_2(x)}$.
             pub fn powf(self, exp: Self) -> Self {
                 let r = elementary::powf_u32_raw(
                     self.to_bits() as u32,
@@ -218,16 +236,19 @@ macro_rules! impl_elementary_64 {
     ($name:ident, $inner:ty, Signed) => {
         impl<const FRAC: u32> $name<FRAC> {
             #[inline]
+            /// Быстрый квадратный корень (для `<= 0` возвращает `ZERO`).
             pub fn sqrt_fast(self) -> Self {
                 self.sqrt()
             }
 
             #[inline]
+            /// Быстрый корень степени `n` (`n == 0` возвращает `ZERO`).
             pub fn root_fast(self, n: u32) -> Self {
                 self.root(n)
             }
 
             #[inline]
+            /// Двоичный логарифм $\log_2(x)$ (для `<= 0` возвращает `MIN`/`ZERO`).
             pub fn log2(self) -> Self {
                 let raw = self.to_bits();
                 if raw <= 0 {
@@ -247,6 +268,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Натуральный логарифм $\ln(x)$.
             pub fn ln(self) -> Self {
                 if self.to_bits() <= 0 {
                     return Self::MIN;
@@ -257,6 +279,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Десятичный логарифм $\log_{10}(x)$.
             pub fn log10(self) -> Self {
                 if self.to_bits() <= 0 {
                     return Self::MIN;
@@ -267,6 +290,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Двоичная экспонента $2^x$ с насыщением.
             pub fn exp2(self) -> Self {
                 let x_q24 = i64_to_q24(self.to_bits(), FRAC);
                 let r = elementary::exp2_q24_to_u64_sat(x_q24, FRAC.min(63), Self::MAX.to_bits() as u64);
@@ -274,6 +298,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Натуральная экспонента $e^x$ с насыщением.
             pub fn exp(self) -> Self {
                 let x_q24 = i64_to_q24(self.to_bits(), FRAC) as i64;
                 let scaled = ((x_q24 * 1_549_082_005_i64) >> 30).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -282,6 +307,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Возведение в целую степень `exp`.
             pub fn powi(self, exp: i32) -> Self {
                 if exp == 0 {
                     return Self::ONE;
@@ -303,6 +329,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Возведение в дробную степень `exp` через $2^{exp \cdot \log_2(x)}$.
             pub fn powf(self, exp: Self) -> Self {
                 if self.to_bits() == 0 {
                     return if exp.to_bits() == 0 { Self::ONE } else { Self::ZERO };
@@ -321,16 +348,19 @@ macro_rules! impl_elementary_64 {
     ($name:ident, $inner:ty, Unsigned) => {
         impl<const FRAC: u32> $name<FRAC> {
             #[inline]
+            /// Быстрый квадратный корень (для `<= 0` возвращает `ZERO`).
             pub fn sqrt_fast(self) -> Self {
                 self.sqrt()
             }
 
             #[inline]
+            /// Быстрый корень степени `n` (`n == 0` возвращает `ZERO`).
             pub fn root_fast(self, n: u32) -> Self {
                 self.root(n)
             }
 
             #[inline]
+            /// Двоичный логарифм $\log_2(x)$ (для `<= 0` возвращает `MIN`/`ZERO`).
             pub fn log2(self) -> Self {
                 let raw = self.to_bits();
                 if raw == 0 {
@@ -352,6 +382,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Натуральный логарифм $\ln(x)$.
             pub fn ln(self) -> Self {
                 if self.to_bits() == 0 {
                     return Self::ZERO;
@@ -362,6 +393,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Десятичный логарифм $\log_{10}(x)$.
             pub fn log10(self) -> Self {
                 if self.to_bits() == 0 {
                     return Self::ZERO;
@@ -372,6 +404,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Двоичная экспонента $2^x$ с насыщением.
             pub fn exp2(self) -> Self {
                 let x_q24 = u64_to_q24(self.to_bits(), FRAC);
                 let r = elementary::exp2_q24_to_u64_sat(x_q24, FRAC.min(63), Self::MAX.to_bits());
@@ -379,6 +412,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Натуральная экспонента $e^x$ с насыщением.
             pub fn exp(self) -> Self {
                 let x_q24 = u64_to_q24(self.to_bits(), FRAC) as i64;
                 let scaled = ((x_q24 * 1_549_082_005_i64) >> 30).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -387,6 +421,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Возведение в целую степень `exp`.
             pub fn powi(self, exp: i32) -> Self {
                 if exp == 0 {
                     return Self::ONE;
@@ -406,6 +441,7 @@ macro_rules! impl_elementary_64 {
             }
 
             #[inline]
+            /// Возведение в дробную степень `exp` через $2^{exp \cdot \log_2(x)}$.
             pub fn powf(self, exp: Self) -> Self {
                 if self.to_bits() == 0 {
                     return if exp.to_bits() == 0 { Self::ONE } else { Self::ZERO };
@@ -506,6 +542,7 @@ macro_rules! impl_checked_methods {
     ($name:ident, $inner:ty, $wide:ty, Signed) => {
         impl<const FRAC: u32> $name<FRAC> {
             #[inline]
+            /// Проверяемое сложение; возвращает `Err(FixedError::Overflow)` при переполнении.
             pub fn checked_add(self, rhs: Self) -> Result<Self, FixedError> {
                 self.to_bits()
                     .checked_add(rhs.to_bits())
@@ -514,6 +551,7 @@ macro_rules! impl_checked_methods {
             }
 
             #[inline]
+            /// Проверяемое вычитание; возвращает `Err(FixedError::Overflow)` при переполнении.
             pub fn checked_sub(self, rhs: Self) -> Result<Self, FixedError> {
                 self.to_bits()
                     .checked_sub(rhs.to_bits())
@@ -522,6 +560,7 @@ macro_rules! impl_checked_methods {
             }
 
             #[inline]
+            /// Проверяемое умножение; возвращает `Err(FixedError::Overflow)` при переполнении.
             pub fn checked_mul(self, rhs: Self) -> Result<Self, FixedError> {
                 let prod = (self.to_bits() as $wide) * (rhs.to_bits() as $wide);
                 let shifted = prod >> FRAC;
@@ -533,6 +572,7 @@ macro_rules! impl_checked_methods {
             }
 
             #[inline]
+            /// Проверяемое деление; возвращает `Err(FixedError::DivisionByZero | FixedError::Overflow)`.
             pub fn checked_div(self, rhs: Self) -> Result<Self, FixedError> {
                 if rhs.to_bits() == 0 {
                     return Err(FixedError::DivisionByZero);
@@ -551,6 +591,7 @@ macro_rules! impl_checked_methods {
     ($name:ident, $inner:ty, $wide:ty, Unsigned) => {
         impl<const FRAC: u32> $name<FRAC> {
             #[inline]
+            /// Проверяемое сложение; возвращает `Err(FixedError::Overflow)` при переполнении.
             pub fn checked_add(self, rhs: Self) -> Result<Self, FixedError> {
                 self.to_bits()
                     .checked_add(rhs.to_bits())
@@ -559,6 +600,7 @@ macro_rules! impl_checked_methods {
             }
 
             #[inline]
+            /// Проверяемое вычитание; возвращает `Err(FixedError::Overflow)` при переполнении.
             pub fn checked_sub(self, rhs: Self) -> Result<Self, FixedError> {
                 self.to_bits()
                     .checked_sub(rhs.to_bits())
@@ -567,6 +609,7 @@ macro_rules! impl_checked_methods {
             }
 
             #[inline]
+            /// Проверяемое умножение; возвращает `Err(FixedError::Overflow)` при переполнении.
             pub fn checked_mul(self, rhs: Self) -> Result<Self, FixedError> {
                 let prod = (self.to_bits() as $wide) * (rhs.to_bits() as $wide);
                 let shifted = prod >> FRAC;
@@ -578,6 +621,7 @@ macro_rules! impl_checked_methods {
             }
 
             #[inline]
+            /// Проверяемое деление; возвращает `Err(FixedError::DivisionByZero | FixedError::Overflow)`.
             pub fn checked_div(self, rhs: Self) -> Result<Self, FixedError> {
                 if rhs.to_bits() == 0 {
                     return Err(FixedError::DivisionByZero);

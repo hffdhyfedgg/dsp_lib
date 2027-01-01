@@ -6,6 +6,7 @@ use fixed::{
     GradedMul, I16F15, I32F16, Square, ToFixed, U32F16, U32F30, U64F30, UpFrom,
 };
 
+/// Запускает набор проверок преобразований между форматами и `f32`/`f64`.
 pub fn run<R: crate::TestReporter>(ctx: &mut SuiteContext<'_, R>) {
     ctx.start_case("conversions_and_grades");
     let mut h = Fnv1a32::new();

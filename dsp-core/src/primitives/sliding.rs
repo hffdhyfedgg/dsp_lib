@@ -51,6 +51,7 @@ where
     Acc: AbelianGroup<Add> + Copy,
 {
     #[inline]
+    /// Создаёт пустой инкрементальный аккумулятор для окна длиной `window`.
     pub fn new(window: NonZeroUsize) -> Self {
         Self {
             acc: Acc::identity(),
@@ -59,17 +60,20 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает текущее значение скользящей суммы.
     pub fn sum(&self) -> Acc {
         self.acc
     }
 
     #[inline(always)]
+    /// Обновляет сумму за $O(1)$: `sum = sum + incoming - outgoing`.
     pub fn update(&mut self, incoming: Acc, outgoing: Acc) -> Acc {
         self.acc = self.acc.op(incoming).sub_op(outgoing);
         self.acc
     }
 
     #[inline(always)]
+    /// Сбрасывает аккумулятор в нейтральный элемент группы (`0`).
     pub fn reset(&mut self) {
         self.acc = Acc::identity();
     }
@@ -86,6 +90,7 @@ impl<Acc> SlidingSum<Acc> {
     }
 
     #[inline(always)]
+    /// Возвращает длину окна скользящей суммы.
     pub const fn window(&self) -> NonZeroUsize {
         self.window
     }
@@ -160,16 +165,19 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает текущее значение скользящей суммы по буферу.
     pub fn sum(&self) -> Acc {
         self.acc
     }
 
     #[inline(always)]
+    /// Возвращает ссылку на внутренний кольцевой буфер.
     pub const fn buffer(&self) -> &B {
         &self.buf
     }
 
     #[inline(always)]
+    /// Возвращает изменяемую ссылку на внутренний кольцевой буфер.
     pub fn buffer_mut(&mut self) -> &mut B {
         &mut self.buf
     }
@@ -217,6 +225,7 @@ where
     Acc: AbelianGroup<Add> + Copy,
 {
     #[inline]
+    /// Создаёт скользящую сумму по окну из `N` нулевых отсчётов.
     pub fn new() -> Self {
         const {
             assert!(N > 0, "SlidingWindowSum window N must be > 0");
@@ -230,11 +239,13 @@ where
     }
 
     #[inline(always)]
+    /// Возвращает текущее значение скользящей суммы.
     pub fn sum(&self) -> Acc {
         self.acc
     }
 
     #[inline]
+    /// Обнуляет окно и аккумулятор.
     pub fn reset(&mut self) {
         let zero = Acc::identity();
         self.acc = zero;

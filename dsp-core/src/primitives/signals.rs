@@ -1,5 +1,5 @@
 //! Потоковые стадии обработки сигналов поверх `Signal`, `collections-traits`,
-//! `CircularBuffer` и `algebras` (Главы 1–5 денотации `DSP_structs_denot`).
+//! `CircularBuffer` и `algebras`.
 //!
 //! Фильтры и банки фильтров сведены к чистым стадиям конвейера:
 //! состояние окна (`Circular` / `CircularBuffer`) + семейство линейных функционалов
@@ -93,7 +93,7 @@ impl<T: PartialOrd> Stage<(T, T)> for AdaptiveThreshold {
 
 impl<T: PartialOrd> PureStage<(T, T)> for AdaptiveThreshold {}
 
-/// Потоковая стадия индикатора превышения порога $\mathbf{1}_>(s, \theta) \in \{0, 1\} \subset T$.
+/// Потоковая стадия индикатора превышения порога $\mathbf{1}_>(s, \theta) \in \lbrace 0, 1 \rbrace \subset T$.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ThresholdIndicatorStage;
 
@@ -261,7 +261,7 @@ where
 // =============================================================================
 
 /// Скалярное произведение двух хронологических срезов циклического буфера `(older, newer)`
-/// с массивом коэффициентов `coeffs` по контракту `N-10`: `coeffs[0]` соответствует
+/// с массивом коэффициентов `coeffs` в каноническом порядке свёртки: `coeffs[0]` соответствует
 /// самому свежему отсчёту `x[n]`, `coeffs[1]` — `x[n - 1]` и т.д.
 #[inline]
 pub fn dot_circular_slices<T>(older: &[T], newer: &[T], coeffs: &[T]) -> T
@@ -292,6 +292,10 @@ where
 }
 
 /// Стадия КИХ-фильтра: состояние окна `B: CircularBuffer` + линейный функционал $\langle \cdot, h \rangle_I$.
+/// # Параметры шаблона
+/// - `T` — тип отсчёта и коэффициентов фильтра.
+/// - `C` — хранилище коэффициентов (`AsRef<[T]>`, `coeffs[0]` умножается на свежий отсчёт `x[n]`).
+/// - `B` — кольцевой буфер линии задержки (`CircularBuffer<Item = T>`, ёмкость `>= coeffs.len()`).
 pub struct FirStage<T, C, B> {
     coeffs: C,
     signal: B,
@@ -371,6 +375,12 @@ where
 ///
 /// Полностью отвязана от конкретного хранилища (`CBuf2N`) и конкретного числового типа.
 /// Потоковый обход `fold_outputs` вычисляет все каналы за один сдвиг окна с $O(1)$ стека по `K`.
+/// # Параметры шаблона
+/// - `T` — тип отсчёта и коэффициентов.
+/// - `C` — плоское SoA-хранилище коэффициентов (`AsRef<[T]>`, длина `>= K * L`).
+/// - `B` — общий кольцевой буфер входного сигнала (`CircularBuffer<Item = T>`, ёмкость `>= L`).
+/// - `K` — число фильтров в банке (`>= 1`).
+/// - `L` — длина каждого фильтра в отсчётах (`>= 1`).
 pub struct FilterBankStage<T, C, B, const K: usize, const L: usize> {
     coeffs: C,
     signal: B,

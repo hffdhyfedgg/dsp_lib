@@ -1,12 +1,11 @@
 //! Универсальное `no_std`-ядро цифровой обработки сигналов (ЦОС).
 //!
-//! Построено строго по денотации `DSP_structs_denot` поверх `basic-abstracts`,
-//! `algebras`, `collections-traits` и `ring-buf`:
-//! 1. **Сигналы** ([`signal`], Главы 1–3) — конечные сигналы $V^I$, переиндексация $s \circ \varphi$,
+//! Построено поверх `basic-abstracts`, `algebras`, `collections-traits` и `ring-buf`:
+//! 1. **Сигналы** ([`signal`]) — конечные сигналы $V^I$, переиндексация $s \circ \varphi$,
 //!    преобразование значений $f \circ s$, окна $\omega_a$, скользящее окно $W_L$, продолжение
 //!    нулём $z$, циклический сдвиг $\tau_k$, $\Sigma_I$, $\langle s, t \rangle_I$, энергия $E(s)$
 //!    и индикатор порога $\mathbf{1}_>(s, \theta)$.
-//! 2. **Алгебра стадий и конвейеров** ([`pipeline`], Главы 4–5) — `Stage`, `PureStage`, `IntoState`,
+//! 2. **Алгебра стадий и конвейеров** ([`pipeline`]) — `Stage`, `PureStage`, `IntoState`,
 //!    `Feedback`, `Id`, `Chain`, `Parallel`, `Fork`, `Swap`, `Fst`, `Snd`, `Pipeline`, прогрев и
 //!    атомарная реконфигурация.
 //! 3. **Примитивы** ([`primitives`]) — хранилище-независимые задержки (`Delay1`, `DelayFull`,

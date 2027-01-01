@@ -2,8 +2,8 @@
 //!
 //! Все экспортируемые структуры плоские (`#[repr(C)]`, без `'a`, срезов, `Option`, `Result`
 //! и `repr(Rust)`-полей). Вся память принадлежит вызывающей стороне C: Rust память не освобождает.
-//! Каждая `extern "C"` функция, принимающая сырые указатели, помечена `unsafe` (`G-04`)
-//! и использует `#[unsafe(no_mangle)]` (edition 2024, `T-04`).
+//! Каждая `extern "C"` функция, принимающая сырые указатели, помечена `unsafe`
+//! и использует `#[unsafe(no_mangle)]` (edition 2024).
 
 //! # Пример (вызов C-ABI функции из Rust)
 //! ```
@@ -79,7 +79,7 @@ pub struct DspFirI16F15 {
 /// Плоское состояние конвейера огибающей `Delay1 -> SignalGain -> ApproxEnergy -> ConstThreshold`.
 ///
 /// На горячем шаге собирается zero-cost `Pipeline` на стеке и обновляется `delay_state`
-/// (сам `Pipeline`/`Chain`/`Delay1` не помечается `#[repr(C)]`, уточнение `A-13`).
+/// (сам `Pipeline`/`Chain`/`Delay1` не помечается `#[repr(C)]`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DspEnvelopeF32 {

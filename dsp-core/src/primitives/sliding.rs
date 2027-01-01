@@ -32,13 +32,21 @@ pub type ModI32 = Wrapping<i32>;
 
 /// Скользящая сумма за $O(1)$ на отсчёт по паре `(incoming, outgoing)`.
 ///
-/// Вещественные типы не реализуют `AbelianGroup<Add>`, поэтому `SlidingSum<f32>`
-/// отвергается на этапе компиляции (`A-07`):
+/// Работает поверх точной абелевой группы (`algebras::AbelianGroup<Add>`, по умолчанию [`ModU64`]),
+/// поэтому не накапливает дрейф округления при сколь угодно длинной работе.
 ///
-/// ```compile_fail
-/// use core::num::NonZeroUsize;
+/// # Параметры шаблона
+/// - `Acc` — тип аккумулятора (по умолчанию [`ModU64`] = `Wrapping<u64>`).
+///
+/// # Пример
+/// ```
+/// use core::num::{NonZeroUsize, Wrapping};
 /// use dsp_core::SlidingSum;
-/// let _bad = SlidingSum::<f32>::new(NonZeroUsize::new(4).unwrap());
+///
+/// let mut s = SlidingSum::new_zero(NonZeroUsize::new(3).unwrap());
+/// assert_eq!(s.update(Wrapping(10), Wrapping(0)).0, 10);
+/// assert_eq!(s.update(Wrapping(20), Wrapping(0)).0, 30);
+/// assert_eq!(s.update(Wrapping(5), Wrapping(10)).0, 25);
 /// ```
 #[derive(Debug, Clone, Copy)]
 pub struct SlidingSum<Acc = ModU64> {
@@ -138,6 +146,9 @@ where
 ///
 /// На горячем пути `step` выполняет ровно один `overwrite` и два сложения/вычитания
 /// без ветвлений, деления и `Option`/`Result`.
+/// # Параметры шаблона
+/// - `B` — кольцевой буфер хранения окна (`Circular + Overwrite`).
+/// - `Acc` — тип модульного аккумулятора (`AbelianGroup<Add>`, по умолчанию [`ModU64`]).
 pub struct CircularSlidingSum<B, Acc = ModU64> {
     acc: Acc,
     buf: B,
@@ -214,6 +225,9 @@ where
 
 /// Автономная скользящая сумма за $O(1)$ с собственной кольцевой историей `[Acc; N]`.
 #[derive(Debug, Clone)]
+/// # Параметры шаблона
+/// - `N` — фиксированная длина окна в отсчётах (`N >= 1`).
+/// - `Acc` — тип модульного аккумулятора (`AbelianGroup<Add>`, по умолчанию [`ModU64`]).
 pub struct SlidingWindowSum<const N: usize, Acc = ModU64> {
     acc: Acc,
     history: [Acc; N],
@@ -340,7 +354,7 @@ impl<T: ApproxOp<Mul>, const K: usize> PureStage<[T; K]> for ApproxEnergyBank {}
 // Energy / EnergyBank (через каталог fixed::Square -> U32F30, N-07)
 // =============================================================================
 
-/// Стадия вычисления беззнаковой энергии отсчёта через `fixed::Square` (`N-07`).
+/// Стадия вычисления беззнаковой энергии отсчёта через `fixed::Square`.
 #[cfg(feature = "fixed")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Energy;
@@ -358,7 +372,7 @@ impl<T: Square> Stage<T> for Energy {
 #[cfg(feature = "fixed")]
 impl<T: Square> PureStage<T> for Energy {}
 
-/// Стадия вычисления беззнаковой энергии для массива каналов `[T; K]` через `fixed::Square` (`N-07`).
+/// Стадия вычисления беззнаковой энергии для массива каналов `[T; K]` через `fixed::Square`.
 #[cfg(feature = "fixed")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EnergyBank;
@@ -454,4 +468,14 @@ mod sliding_tests {
         let mut eb = ApproxEnergyBank;
         assert_eq!(eb.step([2.0_f64, -4.0_f64]), [4.0_f64, 16.0_f64]);
     }
+}
+
+#[doc(hidden)]
+pub mod _compile_fail_tests {
+    /// ```compile_fail
+    /// use core::num::NonZeroUsize;
+    /// use dsp_core::SlidingSum;
+    /// let _bad = SlidingSum::<f32>::new(NonZeroUsize::new(4).unwrap());
+    /// ```
+    pub fn _sliding_sum_rejects_f32() {}
 }

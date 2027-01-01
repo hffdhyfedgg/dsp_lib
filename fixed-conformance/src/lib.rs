@@ -5,7 +5,7 @@
 //! - на **x86** (`cargo test`, бэкенд `basic`): эталонный прогон, проверка всех контрактов и [`EXPECTED_DIGEST`];
 //! - в **QEMU** (отдельный крейт `runners/conformance-qemu` на `cortex-m-rt` + `cortex-m-semihosting`):
 //!   прогон бэкенда `fixed-arm-v7em` (и контрольно `basic`) и сверка с [`EXPECTED_DIGEST`] (0 ULP);
-//! - на **STM32** (HIL, Эпоха 6): вывод через RTT/`defmt` или UART и сверка с [`EXPECTED_DIGEST`].
+//! - на **STM32** (HIL): вывод через RTT/`defmt` или UART и сверка с [`EXPECTED_DIGEST`].
 
 #![no_std]
 #![warn(missing_docs)]

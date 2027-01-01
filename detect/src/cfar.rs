@@ -1,16 +1,16 @@
-//! Прикладной CA-CFAR детектор поверх универсальных примитивов `dsp-core` (`C-01`–`C-04`).
+//! Прикладной CA-CFAR детектор поверх универсальных примитивов `dsp-core`.
 //!
 //! Обобщённый [`CaCfarDetector`] не привязан к конкретному хранилищу и **не** помечается
-//! `#[repr(C)]` (уточнение `A-13`): он принимает любые хранилища коэффициентов `C: AsRef<[I16F15]>`
+//! `#[repr(C)]`: он принимает любые хранилища коэффициентов `C: AsRef<[I16F15]>`
 //! и кольцевых буферов `B: CircularBuffer<Item = I16F15>`, `H: Circular<Item = U32F30> + Overwrite`.
 //! Плоская C-ABI-обёртка вынесена в отдельный модуль [`crate::cfar_ffi`].
 //!
-//! # Архитектура (`A-03`, `C-03`, `C-04`)
+//! # Архитектура
 //! - `FilterBankStage<I16F15, C, B, K, L>` с потоковым обходом `fold_outputs_i16f15` (стек $O(1)$ по `K`).
-//! - Энергия через `Square` (`I16F15 -> U32F30`, без сдвига, `N-07`).
+//! - Энергия через `Square` (`I16F15 -> U32F30`, без сдвига).
 //! - Единая история энергий `H` (одна голова записи, ёмкость `>= W + N + 1`).
-//! - Скользящая сумма `SlidingSum<ModU64>` с переносящей арифметикой (`A-09`, `A-12`).
-//! - Сравнение в `u64` без деления и без 128-битной арифметики (`N-05`):
+//! - Скользящая сумма `SlidingSum<ModU64>` с переносящей арифметикой.
+//! - Сравнение в `u64` без деления и без 128-битной арифметики:
 //!   `((e^2 * N) << 16) >= alpha * S_i` (запас 6 бит).
 
 use core::mem::{align_of, offset_of, size_of};
@@ -33,7 +33,7 @@ pub const MAX_ALPHA_RAW: u32 = 16_u32 << 16;
 /// Максимально допустимая сумма модулей сырых коэффициентов фильтра (`l1 <= 1.0` в `I16F15`: `2^15`).
 pub const MAX_FILTER_L1_RAW: u32 = 1_u32 << 15;
 
-/// Результат шага CA-CFAR детектора с фиксированной раскладкой C-ABI (`C-01`, §7.4).
+/// Результат шага CA-CFAR детектора с фиксированной раскладкой C-ABI.
 ///
 /// Размер — ровно 8 байт, выравнивание — 4 байта, без поля `threshold`.
 #[repr(C)]
@@ -147,32 +147,41 @@ pub(crate) fn validate_cfar_params<const K: usize, const L: usize>(
     Ok(())
 }
 
-/// Обобщённый одноканальный CA-CFAR детектор поверх примитивов `dsp-core` (`A-03`, `C-01`–`C-04`).
+/// Обобщённый одноканальный CA-CFAR детектор поверх примитивов `dsp-core`.
 ///
-/// Не привязан к конкретному хранилищу и не помечается `#[repr(C)]` (уточнение `A-13`).
-/// Для передачи через границу C используйте [`crate::CfarDetectorC`].
+/// Не привязан к конкретному хранилищу и не помечается `#[repr(C)]`.
+/// Для передачи через границу Си используйте [`crate::CfarDetectorC`].
 ///
-/// Проверка двусторонних пределов на этапе компиляции (`N-02`, `S-5`):
+/// # Параметры шаблона
+/// - `C` — хранилище SoA-коэффициентов банка фильтров (`AsRef<[I16F15]>`, длина `>= K * L`, $\ell_1 \le 1.0$ на фильтр).
+/// - `B` — кольцевой буфер входного сигнала (`CircularBuffer<Item = I16F15>`, ёмкость `>= L`).
+/// - `H` — кольцевой буфер истории энергий (`Circular<Item = U32F30> + Overwrite`, ёмкость `>= W + N + 1`).
+/// - `K` — число согласованных фильтров в банке (`1..=65536`).
+/// - `L` — длина каждого фильтра в отсчётах (`1..=1024`).
+/// - `W` — ширина защитной зоны в отсчётах (`1..=256`).
+/// - `N` — длина опорного шумового окна в отсчётах (`1..=256`).
 ///
-/// ```compile_fail
+/// # Пример
+/// ```
+/// use collections_traits::CircularBuf;
 /// use detect::CaCfarDetector;
 /// use dsp_core::FilterBankStage;
 /// use fixed::{I16F15, U32F16, U32F30};
 /// use ring_buf::CBuf2N;
 ///
-/// let coeffs = [I16F15::from_bits(16384); 1];
+/// let coeffs = [I16F15::from_bits(16384), I16F15::ZERO]; // K=1, L=2
 /// let mut sig = [I16F15::ZERO; 2];
-/// let mut hist = [U32F30::ZERO; 512];
-/// let bank = FilterBankStage::<I16F15, [I16F15; 1], CBuf2N<I16F15>, 1, 1>::try_new(
+/// let bank = FilterBankStage::<I16F15, [I16F15; 2], CBuf2N<I16F15>, 1, 2>::try_new(
 ///     coeffs,
 ///     unsafe { CBuf2N::from_raw_parts(sig.as_mut_ptr(), 2).unwrap() },
 /// ).unwrap();
-/// let hbuf = unsafe { CBuf2N::from_raw_parts(hist.as_mut_ptr(), 512).unwrap() };
-/// let _bad = CaCfarDetector::<[I16F15; 1], CBuf2N<I16F15>, CBuf2N<U32F30>, 1, 1, 1, 257>::new(
-///     bank,
-///     hbuf,
-///     U32F16::from_int(2),
-/// );
+/// let hist = CircularBuf::<U32F30, 8>::from_array([U32F30::ZERO; 8]).unwrap();
+/// let mut det = CaCfarDetector::<_, _, _, 1, 2, 2, 4>::new(bank, hist, U32F16::from_int(3)).unwrap();
+///
+/// for _ in 0..6 {
+///     assert!(det.step_sample(I16F15::ZERO).is_warming_up());
+/// }
+/// assert!(det.step_sample(I16F15::from_bits(20000)).is_alarm());
 /// ```
 pub struct CaCfarDetector<C, B, H, const K: usize, const L: usize, const W: usize, const N: usize>
 {
@@ -290,7 +299,7 @@ where
         self.samples_seen = 0;
     }
 
-    /// Горячий шаг детектора (§7.5): стековая память $O(1)$ по `K`, без деления и 128-битной арифметики.
+    /// Горячий шаг детектора: стековая память $O(1)$ по `K`, без деления и 128-битной арифметики.
     #[inline]
     pub fn step_sample(&mut self, sample: I16F15) -> CfarDecision {
         // 1–2. Однократный push сигнала + потоковая редукция по k in 0..K через Square и моноид.
@@ -557,4 +566,29 @@ mod tests {
         assert!(dec.is_alarm());
         assert_eq!(dec.filter_idx, 0);
     }
+}
+
+#[doc(hidden)]
+pub mod _compile_fail_tests {
+    /// ```compile_fail
+    /// use detect::CaCfarDetector;
+    /// use dsp_core::FilterBankStage;
+    /// use fixed::{I16F15, U32F16, U32F30};
+    /// use ring_buf::CBuf2N;
+    ///
+    /// let coeffs = [I16F15::from_bits(16384); 1];
+    /// let mut sig = [I16F15::ZERO; 2];
+    /// let mut hist = [U32F30::ZERO; 512];
+    /// let bank = FilterBankStage::<I16F15, [I16F15; 1], CBuf2N<I16F15>, 1, 1>::try_new(
+    ///     coeffs,
+    ///     unsafe { CBuf2N::from_raw_parts(sig.as_mut_ptr(), 2).unwrap() },
+    /// ).unwrap();
+    /// let hbuf = unsafe { CBuf2N::from_raw_parts(hist.as_mut_ptr(), 512).unwrap() };
+    /// let _bad = CaCfarDetector::<[I16F15; 1], CBuf2N<I16F15>, CBuf2N<U32F30>, 1, 1, 1, 257>::new(
+    ///     bank,
+    ///     hbuf,
+    ///     U32F16::from_int(2),
+    /// );
+    /// ```
+    pub fn _cfar_n_out_of_range() {}
 }
